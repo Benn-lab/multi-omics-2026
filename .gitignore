@@ -15,3 +15,7 @@
 tmp_*
 temp_*.R
 Rplots.pdf
+
+# local duplicates / backups
+notebooks/*.rmarkdown
+/step*.png
