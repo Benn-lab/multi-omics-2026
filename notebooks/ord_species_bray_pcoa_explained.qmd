@@ -1,0 +1,95 @@
+---
+title: "Species Bray-Curtis PCoA, explained"
+format: html
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r}
+#| label: setup
+library(tidyverse)
+library(here)
+library(microViz)
+library(phyloseq)
+
+source(here("R/count_tables.R"))
+
+sample_groups <- read_csv(here("data/my_sample_groups.csv"))
+
+ps_species <- as_counts(table = "microbiome")
+
+sd <- as(sample_data(ps_species), "data.frame") |>
+  rownames_to_column("sid") |>
+  left_join(sample_groups |> select(sample_id, community),
+            by = c("sid" = "sample_id")) |>
+  column_to_rownames("sid")
+sample_data(ps_species) <- sample_data(sd)
+```
+
+## The plot
+
+```{r}
+#| label: ord-species-bray-pcoa
+#| fig-width: 7
+#| fig-height: 5.5
+ps_species |>
+  tax_transform("identity") |>
+  dist_calc("bray") |>
+  ord_calc("PCoA") |>
+  ord_plot(color = "community") +
+  scale_colour_manual(values = c("lactobacillus" = "#B2182B",
+                                  "anaerobe" = "#2166AC"))
+```
+
+## What you are looking at
+
+- **Each dot is one sample** — 471 of them, all three visits from all 157
+  participants. The dots are samples, not species.
+- **The position of a dot** comes from a Bray-Curtis distance: a number from
+  0 (two samples have the same species makeup) to 1 (they share nothing).
+  PCoA turns those pairwise distances into a 2-D map, so **dots that sit close
+  together have similar species compositions**.
+- **The colours** are the `community` grouping from notebook 02: red means
+  Lactobacillus made up more than half the reads, blue means less.
+- **MDS1 [27.5%] and MDS2 [21.3%]** are the axis titles microViz writes
+  automatically. They are the share of all the Bray-Curtis variation that each
+  axis captures; together the plot shows about 49%, so roughly half the
+  variation happens off-screen and two nearby dots may still differ a little.
+
+## What the plot shows
+
+The red and blue points mostly come apart along the horizontal axis: the blue
+(anaerobe) cloud sits upper-left, the red (lactobacillus) points fan out to the
+lower-left and far right. So samples grouped the same way really do have more
+similar species makeups than samples grouped differently.
+
+Three things worth a second look:
+
+1. **The tight red wedge at the far right** — samples that are extremely alike
+   and far from everything else, probably very Lactobacillus-dominated.
+2. **Red spreads much wider than blue** — "lactobacillus-dominant" covers a
+   range of makeups, while the anaerobe communities are more alike.
+3. **A few red points inside the blue cloud** — borderline samples that the
+   0.5 cut-off called lactobacillus but whose overall makeup looks anaerobe.
+
+## What this plot cannot tell you
+
+- It cannot prove the groups are significantly different — that is the job of
+  PERMANOVA (notebook 03, Step 5).
+- It cannot say which species drive the pattern — that needs the axis
+  correlations in Step 4.
+- Because `community` was defined from this same species table, the plot shows
+  the grouping is internally consistent, not independently confirmed; the gene
+  table in Exercise 2 is the independent check.
+
+## Choices made
+
+- Chose Bray-Curtis on raw counts (identity transform); did not choose Jaccard
+  or a CLR + Euclidean ordination.
+- Chose PCoA; did not choose NMDS or UMAP.
+- Chose colour by `community`; did not colour by `outcome`, `time_point` or
+  library size.
+- Kept all 471 samples; did not drop low-read samples (they are handled in
+  Step 7).

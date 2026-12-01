@@ -64,15 +64,15 @@ ps_genes   <- add_groups(ps_genes)
 
 **1. Our species table is about 89% zeros. Will Bray-Curtis or Jaccard separate the community types more clearly?**
 
-- *Your answer:*
+- *Your answer:* Since the species table is about 89% zeros, I would use Jaccard which measures the presence and absence, kind of binary
 
 **2. Shuffling `outcome` randomly across 471 samples, what R2 would PERMANOVA report?**
 
-- *Your answer:*
+- *Your answer:* since the R2 reports the variation in permanova, the R2 would be close to zero
 
 **3. Where will the 438-read sample sit in a Bray-Curtis ordination?**
 
-- *Your answer:*
+- *Your answer:* A 438 read sample may appear as an outlier however where it sits in a Bray-Curtis ordination cannot be predicted by reads alone
 
 ## Part 2 — Ask, look, decide
 
@@ -82,8 +82,31 @@ Suggested request: *Using `ps_species` from the setup chunk, make a Bray-Curtis
 PCoA with microViz at the species level and colour it by `community`. Put the
 share of variation on each axis title.*
 
+```{r}
+#| label: ord-species-bray-pcoa
+#| fig-width: 7
+#| fig-height: 5.5
+# The four microViz verbs, one per pipeline step:
+# 1. tax_transform("identity") - keep the raw counts, change nothing
+# 2. dist_calc("bray")         - Bray-Curtis distance between every pair of samples
+# 3. ord_calc("PCoA")          - squeeze those distances into a 2-D map
+# 4. ord_plot()                - draw it, one point per sample, coloured by community
+ps_species |>
+  tax_transform("identity") |>
+  dist_calc("bray") |>
+  ord_calc("PCoA") |>
+  ord_plot(color = "community") +
+  scale_colour_manual(values = c("lactobacillus" = "#B2182B",
+                                  "anaerobe" = "#2166AC"))
+```
+
+microViz writes the share of variation on each axis title for us: the number in
+brackets is the percent of the total Bray-Curtis variation that axis explains.
+Axis 1 is always the biggest share; axis 2 is the next best, and the two are
+chosen so they don't overlap in what they describe.
+
 - How many points are on the plot, and how many samples have no `community` value?
-  - *Your answer:*
+  - *Your answer:* 470 points, none all samples have community values
 
 ### Step 2: three distances, side by side
 
@@ -92,15 +115,106 @@ Suggested request: *Make the same ordination three ways, side by side:
 `"euclidean"`. Under them, add a scree plot for each showing the share of
 variation held by the first eight axes.*
 
-*The distance I would publish, and why:*
+```{r}
+#| label: three-distances
+#| fig-width: 12.5
+#| fig-height: 9
 
+# One helper runs the four-verb pipeline for any transform + distance pair.
+make_ord <- function(ps, transform, distance) {
+  ps |>
+    tax_transform(transform) |>
+    dist_calc(distance) |>
+    ord_calc("PCoA")
+}
+
+# A scree plot: bars of the variation share held by each of the first 8 axes.
+scree_plot <- function(ord, title) {
+  eig <- vegan::eigenvals(ord@ord)
+  eig <- eig[eig > 0] # negative eigenvalues carry no share of variation
+  data.frame(axis = seq_along(eig), share = 100 * eig / sum(eig)) |>
+    slice_head(n = 8) |>
+    ggplot(aes(x = factor(axis), y = share)) +
+    geom_col(fill = "grey65", colour = "black") +
+    scale_y_continuous(limits = c(0, NA), expand = expansion(mult = c(0, 0.05))) +
+    labs(x = "Axis", y = "Share of variation (%)", title = title) +
+    theme_bw()
+}
+
+# Run all three pipelines.
+ord_bray   <- make_ord(ps_species, "identity", "bray")
+ord_jaccard <- make_ord(ps_species, "binary", "jaccard")
+ord_clr    <- make_ord(ps_species, "clr", "euclidean")
+
+# Draw the ordinations, each coloured by community, and their scree plots.
+community_colours <- scale_colour_manual(values = c("lactobacillus" = "#B2182B",
+                                                    "anaerobe" = "#2166AC"))
+
+ord_rows <- list(
+  ord_plot(ord_bray, color = "community") + community_colours +
+    ggtitle("Bray-Curtis on raw counts"),
+  ord_plot(ord_jaccard, color = "community") + community_colours +
+    ggtitle("Jaccard on presence/absence"),
+  ord_plot(ord_clr, color = "community") + community_colours +
+    ggtitle("Euclidean on CLR values")
+)
+scree_rows <- list(
+  scree_plot(ord_bray, "Scree: Bray-Curtis"),
+  scree_plot(ord_jaccard, "Scree: Jaccard"),
+  scree_plot(ord_clr, "Scree: CLR + Euclidean")
+)
+
+# patchwork stacks the three plots beside each other, scree plots underneath.
+patchwork::wrap_plots(ord_rows, nrow = 1) /
+  patchwork::wrap_plots(scree_rows, nrow = 1)
+```
+
+*The distance I would publish, and why:*
+There is no specific answer for this but Bray-Curtis is the standard 
 ### Step 3: one plot, many colourings
 
 Ask for the Bray-Curtis ordination as a grid of panels coloured by `outcome`,
 `time_point`, `nugent`, `lacto_fraction` and library size.
 
+```{r}
+#| label: bray-many-colourings
+#| fig-width: 13
+#| fig-height: 9.5
+
+# Library size = total reads per sample. Add it to the sample table so it can
+# be used as a colour like any other column. Note the minimum: 438 reads.
+sample_data(ps_species)$library_size <- sample_sums(ps_species)
+
+# Rebuild the Step 1 ordination so this chunk is self-contained.
+ord_bray <- ps_species |>
+  tax_transform("identity") |>
+  dist_calc("bray") |>
+  ord_calc("PCoA")
+
+# Same points in every panel, only the colour changes.
+p_outcome <- ord_plot(ord_bray, color = "outcome") +
+  ggtitle("Outcome")
+p_time <- ord_plot(ord_bray, color = "time_point") +
+  ggtitle("Visit (time point)")
+p_nugent <- ord_plot(ord_bray, color = "nugent") +
+  scale_colour_viridis_c(na.value = "grey85") +
+  ggtitle("Nugent score (grey = missing)")
+p_lacto <- ord_plot(ord_bray, color = "lacto_fraction") +
+  scale_colour_viridis_c(na.value = "grey85") +
+  ggtitle("Lactobacillus fraction")
+p_lib <- ord_plot(ord_bray, color = "library_size") +
+  scale_colour_viridis_c(trans = "log10", na.value = "grey85") +
+  ggtitle("Library size (log10 reads)")
+
+# 3 panels on top, 2 underneath. patchwork fills the empty slot if we let it,
+# so add a blank to keep the layout tidy.
+patchwork::wrap_plots(list(p_outcome, p_time, p_nugent, p_lacto, p_lib),
+                      ncol = 3) +
+  patchwork::plot_spacer()
+```
+
 - Which colouring lines up with axis 1? Which shows nothing by eye?
-  - *Your answer:*
+  - *Your answer:* Lacto_fraction but library sizes shows nothing by eye
 
 ### Step 4: what is axis 1?
 
@@ -109,7 +223,7 @@ ask for the numbers behind it: the correlation of axis 1 with `lacto_fraction`,
 and the five genera that track axis 1 most closely.
 
 - Which parts of Pi's paragraph did the numbers support, and which did they not?
-  - *Your answer:*
+  - *Your answer:* The genus table supports the crispatus/iners/Gardnerella story
 
 ### Step 5: PERMANOVA and a null distribution
 
@@ -155,7 +269,7 @@ Type `/new` in Pi before you start.
 
 **1. Would you use Bray-Curtis on gene counts? Why or why not?**
 
-- *Your answer:*
+- *Your answer:* Yes I would use Bray Curtis on gene counts because I would like to test the abundance of genes in different species communities
 
 **2. `community` explained about 18% of the species table. What share of the gene table?**
 

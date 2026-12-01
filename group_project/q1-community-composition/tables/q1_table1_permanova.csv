@@ -1,0 +1,7 @@
+Analysis,R² (%),p-value
+"Bray–Curtis, 3 arms (primary)",3.3,0.110
+"Bray–Curtis, 3 arms, adjusted for STI",3.3,0.112
+"Aitchison (CLR), 3 arms",2.9,0.139
+"Jaccard (presence/absence), 3 arms",2.7,0.182
+"Bray–Curtis, 3 arms, B006 removed",3.4,0.096
+"Bray–Curtis, ring vs pill+injectable",0.6,0.819

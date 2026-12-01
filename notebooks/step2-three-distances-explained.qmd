@@ -1,0 +1,142 @@
+---
+title: "Three distances, side by side, explained"
+format: html
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r}
+#| label: setup
+library(tidyverse)
+library(here)
+library(microViz)
+library(phyloseq)
+
+source(here("R/count_tables.R"))
+
+sample_groups <- read_csv(here("data/my_sample_groups.csv"))
+
+ps_species <- as_counts(table = "microbiome")
+
+sd <- as(sample_data(ps_species), "data.frame") |>
+  rownames_to_column("sid") |>
+  left_join(sample_groups |> select(sample_id, community),
+            by = c("sid" = "sample_id")) |>
+  column_to_rownames("sid")
+sample_data(ps_species) <- sample_data(sd)
+```
+
+## The figure
+
+```{r}
+#| label: three-distances
+#| fig-width: 12.5
+#| fig-height: 9
+
+# One helper runs the four-verb pipeline for any transform + distance pair.
+make_ord <- function(ps, transform, distance) {
+  ps |>
+    tax_transform(transform) |>
+    dist_calc(distance) |>
+    ord_calc("PCoA")
+}
+
+# A scree plot: bars of the variation share held by each of the first 8 axes.
+scree_plot <- function(ord, title) {
+  eig <- vegan::eigenvals(ord@ord)
+  eig <- eig[eig > 0] # negative eigenvalues carry no share of variation
+  data.frame(axis = seq_along(eig), share = 100 * eig / sum(eig)) |>
+    slice_head(n = 8) |>
+    ggplot(aes(x = factor(axis), y = share)) +
+    geom_col(fill = "grey65", colour = "black") +
+    scale_y_continuous(limits = c(0, NA), expand = expansion(mult = c(0, 0.05))) +
+    labs(x = "Axis", y = "Share of variation (%)", title = title) +
+    theme_bw()
+}
+
+# Run all three pipelines.
+ord_bray    <- make_ord(ps_species, "identity", "bray")
+ord_jaccard <- make_ord(ps_species, "binary", "jaccard")
+ord_clr     <- make_ord(ps_species, "clr", "euclidean")
+
+community_colours <- scale_colour_manual(values = c("lactobacillus" = "#B2182B",
+                                                    "anaerobe" = "#2166AC"))
+
+ord_rows <- list(
+  ord_plot(ord_bray, color = "community") + community_colours +
+    ggtitle("Bray-Curtis on raw counts"),
+  ord_plot(ord_jaccard, color = "community") + community_colours +
+    ggtitle("Jaccard on presence/absence"),
+  ord_plot(ord_clr, color = "community") + community_colours +
+    ggtitle("Euclidean on CLR values")
+)
+scree_rows <- list(
+  scree_plot(ord_bray, "Scree: Bray-Curtis"),
+  scree_plot(ord_jaccard, "Scree: Jaccard"),
+  scree_plot(ord_clr, "Scree: CLR + Euclidean")
+)
+
+patchwork::wrap_plots(ord_rows, nrow = 1) /
+  patchwork::wrap_plots(scree_rows, nrow = 1)
+```
+
+## What you are looking at
+
+Three maps of the same 471 samples. The map-drawing method (PCoA) is identical
+in each; the only thing that changes is what counts as "two samples differ".
+Each map is paired with a **scree plot** underneath: a bar chart of the
+variation share held by each of the first eight axes, so you can see whether
+the 2-D picture is honest about where the signal sits.
+
+1. **Bray-Curtis on raw counts** asks *"how much of each species?"*. Species
+   that make up 90% versus 10% of reads count as very different, even when the
+   species lists are identical. Axis 1 = 27.5%, axis 2 = 21.3%.
+2. **Jaccard on presence/absence** first binarises the table (every count
+   above zero becomes 1) and then asks *"of the species these two samples
+   could share, what fraction do they share?"*. Count-blind: a species at 90%
+   and one at 0.1% weigh the same. Axis 1 = 17.6%, axis 2 = 6.4%.
+3. **Euclidean on CLR values** transforms each species' proportion into a
+   log ratio against the sample's average proportion, then uses ordinary
+   straight-line distance. CLR is built for compositional data: it cancels the
+   "fixed pie" artifact where one species rising forces others down. Zeros get
+   a pseudocount of 1 read before the log. Axis 1 = 31.7%, axis 2 = 8.5%.
+
+## What the figure shows
+
+- **Bray-Curtis (left):** red (lactobacillus) and blue (anaerobe) separate
+  along axis 1, red spreading widest, with a dense red wedge at the far right.
+  Two strong axes then a cliff in the scree — the 2-D view is honest.
+- **Jaccard (middle):** the colours barely separate. The signal in this data
+  lives in the *abundances*, so the count-blind membership distance discards
+  it; the scree confirms there is no strong second axis.
+- **CLR + Euclidean (right):** the cleanest colour separation — but its scree
+  shows one giant axis (31.7%) and everything after axis 2 collapsing. The
+  vertical spread in the picture is worth much less than it looks.
+
+Habit to keep: **before believing fine structure in an ordination, check its
+scree plot.** Structure in the top bars is real; structure on axes holding a
+few percent usually is not.
+
+## Which one to publish
+
+Bray-Curtis is the defensible default here: standard for abundance-based
+comparisons, its scree plot matches its 2-D view, and the separation is clear
+without being an artifact of one dominant log-ratio. Jaccard demonstrably
+discards the main signal in this data. CLR is a useful complementary view (and
+central for tomorrow's gene table), but its 2-D picture overstates the
+separation's cleanliness.
+
+## Choices made
+
+- Chose three transform/distance pairs as set by the exercise (identity + Bray,
+  binary + Jaccard, CLR + Euclidean); did not choose Aitchison distance or
+  Hellinger + Euclidean.
+- Chose PCoA for all three; did not choose NMDS.
+- Computed scree shares over positive eigenvalues only, matching the
+  percentages microViz prints on the axis titles; did not include negative
+  eigenvalues.
+- Used microViz's default CLR pseudocount of 1 read; did not hand-pick 0.5 or
+  the half-minimum of the nonzero counts.
+- Kept all 471 samples; did not drop the low-read sample (handled in Step 7).

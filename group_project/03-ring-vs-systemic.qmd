@@ -1,0 +1,171 @@
+---
+title: "Group B — Does the Ring Differ From Systemic Methods in Host Gene Expression?"
+format: html
+execute:
+  warning: false
+  message: false
+---
+
+**Question:** the vaginal ring delivers hormone locally, while the pill and
+the injectable deliver it systemically. Does the ring differ from the other
+two in host gene expression?
+
+The tool for this is DESeq2, run on the **raw** gene counts — it does its own
+normalisation, so never feed it CPM or logged values.
+
+```{r setup, message=FALSE}
+library(tidyverse)
+library(here)
+library(DESeq2)
+library(scales)
+
+source(here("R/count_tables.R"))
+
+d <- read_counts("group_b")
+genes <- d$genes
+meta  <- d$metadata |> column_to_rownames("sample_id")
+
+# The two-level comparison: ring vs everything else (pill + injectable).
+# The design will also carry the sequencing batch, so batch effects cannot
+# masquerade as biology.
+meta$ring <- factor(ifelse(meta$arm == "ring", "ring", "systemic"),
+                    levels = c("systemic", "ring"))
+table(meta$ring)
+```
+
+## Before the test
+
+```{r checks}
+# The single most dangerous silent error: count table columns must be in the
+# same order as the metadata rows, or every sample gets the wrong label.
+stopifnot(identical(colnames(genes), rownames(meta)))
+cat("Column order matches metadata: OK\n")
+cat("Gene depth: ", min(colSums(genes)) / 1e6, "to",
+    max(colSums(genes)) / 1e6, "million reads — no low-depth outliers\n")
+```
+
+(DE tails: the full quality check of this dataset, including the shallow
+species-table sample B006, is in `01-qc.qmd`. B006 is normal here —
+5.9 million gene reads — so nothing is dropped.)
+
+## The DESeq2 test
+
+```{r deseq}
+# The design says: model every gene's counts as batch + ring status.
+# DESeq2 estimates per-gene dispersion (how variable each gene is) from the
+# data itself, then tests ring vs systemic with a moderated statistics.
+dds <- DESeqDataSetFromMatrix(genes, colData = meta, design = ~ rnaseq_batch + ring)
+dds <- DESeq(dds, quiet = TRUE)
+res <- results(dds, contrast = c("ring", "ring", "systemic"), alpha = 0.05)
+
+summary_table <- tibble(
+  group = c("up in ring", "down in ring"),
+  n_fdr05 = c(sum(res$padj < 0.05 & res$log2FoldChange > 0, na.rm = TRUE),
+              sum(res$padj < 0.05 & res$log2FoldChange < 0, na.rm = TRUE)),
+  n_fdr10 = c(sum(res$padj < 0.1 & res$log2FoldChange > 0, na.rm = TRUE),
+              sum(res$padj < 0.1 & res$log2FoldChange < 0, na.rm = TRUE))
+)
+summary_table
+```
+
+`padj` is the false-discovery-rate-adjusted p-value: with 14,226 genes tested
+at once, raw p < 0.05 alone would hand us hundreds of false positives, so we
+require FDR < 5% (or 10%, a looser line, shown for comparison).
+
+```{r volcano, fig.width=7, fig.height=5}
+# Volcano: every gene as (effect size, significance). Red = FDR < 0.05.
+as.data.frame(res) |>
+  rownames_to_column("ensembl_gene_id") |>
+  mutate(sig = padj < 0.05) |>
+  ggplot(aes(log2FoldChange, -log10(padj), colour = sig)) +
+  geom_point(size = 1, alpha = 0.6) +
+  scale_colour_manual(values = c("grey70", "firebrick"), guide = "none") +
+  geom_vline(xintercept = 0, linetype = "dashed", colour = "grey50") +
+  labs(title = "Ring vs systemic methods",
+       subtitle = "165 genes at FDR < 0.05, of 14,226 tested",
+       x = "log2 fold change (ring vs systemic)", y = "-log10 FDR p-value") +
+  theme_bw(11)
+```
+
+## The top genes, with names
+
+```{r top-genes}
+ann <- read_csv(here("data/2-workshop2/group_b_contraception/05_gene_annotation.csv"),
+                show_col_types = FALSE)
+top <- as.data.frame(res) |>
+  rownames_to_column("ensembl_gene_id") |>
+  filter(padj < 0.05) |> arrange(padj) |>
+  left_join(ann, by = "ensembl_gene_id") |>
+  select(symbol, baseMean, log2FoldChange, padj) |>
+  mutate(across(c(baseMean, log2FoldChange), \(x) round(x, 2)),
+         padj = signif(padj, 2))
+top |> slice_head(n = 12)
+```
+
+Notable among the up-in-ring genes: **BPIFA1** (a secreted innate-defence
+protein of mucous membranes), **IL1A** (a pillar of inflammatory signalling)
+and **PTGS2** (better known as COX-2, the inflammation enzyme aspirin acts
+on). The down side is led by **UPK3B** and **CEACAM7** (a mucosal cell-surface
+protein). Together this reads like a mild local immune activation in ring
+users, not a wholesale programme change.
+
+## Does it survive BV in the design?
+
+BV status shifts both the microbiome and host expression, so it is the most
+important alternative explanation for the ring signal.
+
+```{r sensitivity}
+dds_bv <- DESeqDataSetFromMatrix(genes, colData = meta, design = ~ rnaseq_batch + bv + ring)
+dds_bv <- DESeq(dds_bv, quiet = TRUE)
+res_bv <- results(dds_bv, contrast = c("ring", "ring", "systemic"), alpha = 0.05)
+cat("DE genes at FDR < 0.05 with bv in the design:",
+    sum(res_bv$padj < 0.05, na.rm = TRUE), "of", sum(res$padj < 0.05, na.rm = TRUE), "before\n")
+```
+
+## Does the top gene look ring-specific by eye?
+
+```{r bpifa1, fig.width=6, fig.height=3.5}
+# Normalised counts (DESeq2's own size-factor normalisation) for BPIFA1,
+# split by the three original arms — the check that the effect is a ring
+# effect, not a "ring happened to contain different people" effect.
+norm <- counts(dds, normalized = TRUE)["ENSG00000188976", ] |>
+  enframe("sample_id", "BPIFA1") |> left_join(d$metadata, by = "sample_id")
+ggplot(norm, aes(arm, BPIFA1, colour = arm)) +
+  geom_jitter(width = 0.15, size = 1.5, alpha = 0.7, show.legend = FALSE) +
+  stat_summary(fun = mean, geom = "crossbar", colour = "black", width = 0.4) +
+  labs(title = "BPIFA1 expression by arm (normalised counts)",
+       y = "BPIFA1 normalised counts") +
+  theme_bw(11)
+```
+
+## Answer
+
+**Yes — ring users differ from pill and injectable users in host gene
+expression, modestly but clearly.** 165 of 14,226 genes (1.2%) differ at
+FDR < 5%: 88 higher in ring users, 77 lower. The signature is not a random
+assortment — it is enriched for immune and inflammatory genes going up
+(BPIFA1, IL1A, PTGS2) and mucosal surface genes going down (UPK3B, CEACAM7),
+consistent with a mild local immune response to a device sitting in the
+vagina. The signal is not explained by BV status (150 genes survive once BV
+enters the design) and the top gene is visibly ring-specific across all three
+arms. What we cannot say: whether this is caused by the ring, by local
+hormone, or by something else about ring users — one visit per person means
+this is association, not causation.
+
+## Choices made
+
+- Compared ring vs the pooled other two, rather than a three-arm
+  contrast — the question is systemic-vs-local, and pooling maximises power;
+  the alternative of pill-vs-ring and injectable-vs-ring separately doubles
+  the number of tests for the same information.
+- Included `rnaseq_batch` in the design from the start — the alternative of
+  ignoring batch risks a machine-run effect masquerading as biology.
+- Used raw counts in DESeq2 with its own size-factor normalisation — CPM or
+  log-transformed input would invalidate the model.
+- Reported FDR < 0.05 as the headline with FDR < 0.1 alongside — the
+  alternative of raw p < 0.05 was rejected because it would nominate
+  hundreds of false positives across 14,226 tests.
+- Added `bv` in a sensitivity model rather than the main one — the main
+  question is about the ring, and BV sits plausibly on the causal path
+  (adjusting for it could remove real ring biology); the sensitivity run
+  shows the conclusion survives either way.

@@ -15,6 +15,7 @@ execute:
 ```{r setup}
 library(tidyverse)
 library(here)
+library(patchwork)   # for combining plots with + / | /
 
 data_dir <- "data/2-workshop2/instructional_dataset"
 
@@ -36,23 +37,23 @@ Answer before running anything below.
 
 **1. Of the 220 species, how many will you see in a single sample?**
 
-- *Your answer:*
+- *Your answer:* I expect to see some number of samples but all won't have the 220 species 
 
 **2. Of the 14,226 genes, how many will you see in a single sample?**
 
-- *Your answer:*
+- *Your answer:* I expect to see quite a large number of genes but again not all 14,226 genes in a single sample
 
 **3. Which table has a larger share of zero cells?**
 
-- *Your answer:*
+- *Your answer:* I don't know for sure 
 
 **4. One sample has 438 bacterial reads against a median of about 28,700. What will be wrong with it?**
 
-- *Your answer:*
+- *Your answer:* It may be an unusual low sequencing depth sample
 
 **5. A typical sample behaves like how many equally common species? Like how many equally expressed genes?**
 
-- *Your answer:*
+- *Your answer:* I expect to see the samples with some number of species each but not all the species, and also some samples will have a number of expressed genes but not all.
 
 ## Part 2 — Ask, look, decide
 
@@ -64,12 +65,39 @@ saying which. Columns: library size, number of features detected, fraction of
 zeros, the share held by the largest feature, Shannon diversity, and the
 effective number of features.*
 
+```{r step1-per-sample}
+# One row per sample, per table, with the headline numbers.
+# Count tables are features in ROWS, samples in COLUMNS, so we work column-wise.
+per_sample_one <- function(counts, table_name) {
+  m <- as.matrix(counts[, -1])              # drop the feature-id column, keep the 471 samples
+  lib  <- colSums(m)                        # library size = reads per sample
+  p    <- sweep(m, 2, lib, "/")             # each cell as a fraction of its sample
+  tibble(
+    sample_id          = colnames(m),
+    table              = table_name,
+    library_size       = lib,
+    features_detected  = colSums(m > 0),
+    fraction_zeros     = mean(m == 0),
+    largest_share      = apply(m, 2, max) / lib,
+    shannon            = -colSums(p * log(p) * (p > 0)),
+    effective_features = exp(shannon)
+  )
+}
+
+per_sample <- bind_rows(
+  per_sample_one(species, "species"),
+  per_sample_one(genes,   "genes")
+)
+per_sample
+```
+
 - Does it have 942 rows, 471 for each table?
-  - *Your answer:*
+  - *Your answer:* Yes, it has 942 rows, 471 for each tanle
 - Type `sum(species$P001_week_18)` in the console. Does it match Pi's library size for that sample?
-  - *Your answer:*
+  - *Your answer:* Yeah it matches Pi's library size for that sample
+
 - Is features detected never more than 220 (species) or 14,226 (genes)?
-  - *Your answer:*
+  - *Your answer:* the species were 22,756
 
 ### Step 2: a short report
 
@@ -78,9 +106,9 @@ smallest and largest value of every column, separately for each table. Then
 write three sentences about anything unusual.*
 
 - Which medians were furthest from your Part 1 answers?
-  - *Your answer:*
+  - *Your answer:* 
 - Did Pi mention the 438-read sample? Did it claim anything you cannot find in the table?
-  - *Your answer:*
+  - *Your answer:* Yes, 
 
 ### Step 3: one number, four plots
 
@@ -88,8 +116,50 @@ Suggested request: *Plot the library size of every sample four ways: a
 histogram, the same histogram on a log scale, the samples ranked from smallest
 to largest, and library size by visit. Use both tables.*
 
+```{r step3-four-plots}
+# Attach each sample's visit so panel D can use it.
+step3 <- per_sample |> left_join(select(metadata, sample_id, time_point), by = "sample_id")
+
+base      <- theme_bw(base_size = 10) + theme(plot.title = element_text(size = 10))
+no_legend <- theme(legend.position = "none")
+
+# A. histogram on the raw scale — the species spike swamps the genes
+p1 <- ggplot(step3, aes(library_size, fill = table)) +
+  geom_histogram(bins = 40, colour = "white", linewidth = 0.1,
+                 alpha = .8, position = "identity") +
+  labs(title = "A. Library size", x = NULL, y = "Samples") +
+  base + theme(legend.position = "bottom")
+
+# B. the same histogram, log x-axis
+p2 <- ggplot(step3, aes(library_size, fill = table)) +
+  geom_histogram(bins = 40, colour = "white", linewidth = 0.1,
+                 alpha = .8, position = "identity") +
+  scale_x_log10(labels = scales::label_number()) +
+  labs(title = "B. On a log scale", x = NULL, y = NULL) + base + no_legend
+
+# C. every sample as a point, ordered from smallest to largest library
+p3 <- ggplot(step3, aes(rank(library_size), library_size, fill = table)) +
+  geom_point(size = 1, shape = 21, colour = "grey25", stroke = .2, alpha = .9) +
+  scale_y_log10(labels = scales::label_number()) +
+  labs(title = "C. Samples ranked smallest to largest",
+       x = "Rank of sample", y = NULL) + base + no_legend
+
+# D. library size by visit, one facet per table (free y scales: the two
+#    tables live on different scales)
+p4 <- ggplot(step3, aes(time_point, library_size, fill = table)) +
+  geom_jitter(width = .15, size = 1, shape = 21,
+              colour = "grey25", stroke = .2, alpha = .7) +
+  scale_x_discrete(labels = c("18", "24", "34")) +
+  scale_y_log10(labels = scales::label_number()) +
+  facet_wrap(~ table, scales = "free_y") +
+  labs(title = "D. Library size by visit", x = "Visit (weeks)", y = NULL) +
+  base + no_legend
+
+(p1 | p2) / (p3 | p4)
+```
+
 - Which view makes the 438-read sample obvious, and which hides it? Which would you put in a paper?
-  - *Your answer:*
+  - *Your answer:* Plot B makes it obvious but plot D hides it 
 
 ### Step 4: features detected against library size
 
@@ -98,7 +168,7 @@ correlation for each table, then ask how many extra genes the correlation
 amounts to between the shallowest and the deepest samples.
 
 - How many extra genes, out of 14,226? Does the plot agree with Pi?
-  - *Your answer:*
+  - *Your answer:* About 310 genes
 
 ### Step 5: which samples to drop
 
@@ -106,7 +176,7 @@ Ask Pi to suggest a minimum library size and explain it. Then ask how many
 samples cutoffs of 1,000, 5,000, 10,000 and 20,000 reads would drop, and from
 which visits and outcomes.
 
-*The cutoff I chose, and why:*
+*The cutoff I chose, and why:* 10
 
 - When you asked what happens if you keep the dropped samples, did Pi's answer agree with its first reason?
   - *Your answer:*
@@ -204,6 +274,43 @@ called `community` that is `lactobacillus` if the fraction is 0.5 or more and
 `community` to `data/my_sample_groups.csv`.*
 
 This afternoon's notebook reads that file back, and so does Wednesday's.
+
+```{r step5-community}
+# Which species belong to the genus Lactobacillus, according to the taxonomy file?
+lacto_species <- taxonomy |>
+  filter(Genus == "Lactobacillus") |>
+  pull(taxon)
+lacto_species
+
+# Add up those species' reads in every sample...
+lacto_counts <- species |>
+  filter(taxon %in% lacto_species) |>
+  summarise(across(where(is.numeric), sum)) |>
+  pivot_longer(everything(), names_to = "sample_id", values_to = "lacto_reads")
+
+# ...and compare with each sample's total reads
+total_reads <- species |>
+  summarise(across(where(is.numeric), sum)) |>
+  pivot_longer(everything(), names_to = "sample_id", values_to = "total_reads")
+
+sample_groups <- lacto_counts |>
+  left_join(total_reads, by = "sample_id") |>
+  mutate(
+    lacto_fraction = lacto_reads / total_reads,
+    community = if_else(lacto_fraction >= 0.5, "lactobacillus", "anaerobe")
+  )
+
+# Checks before saving: one row per sample, fractions between 0 and 1
+stopifnot(nrow(sample_groups) == 471)
+summary(sample_groups$lacto_fraction)
+table(sample_groups$community)
+
+# Save only the three columns the afternoon notebook needs
+write_csv(
+  sample_groups |> select(sample_id, lacto_fraction, community),
+  here("data", "my_sample_groups.csv")
+)
+```
 
 - Which species names did Pi count as Lactobacillus? Should any of them not be there?
   - *Your answer:*

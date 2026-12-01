@@ -1,0 +1,4 @@
+Measure,Community type,Method
+Median per-gene R²,0.007,0.007
+Genes with R² > 0.10,92,113
+95th percentile R²,0.057,0.055

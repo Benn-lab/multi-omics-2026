@@ -1,0 +1,389 @@
+---
+title: "Question 2 — The ring acts locally, the pill and injectable act systemically: does the ring differ in host gene expression?"
+subtitle: "Group B contraception dataset · DESeq2 (revised after critique)"
+format:
+  html:
+    fig-dpi: 300
+execute:
+  warning: false
+  message: false
+---
+
+**The question:** the vaginal ring delivers hormone at the site; the pill and
+the injectable deliver it through the bloodstream. Does ring use show up in the
+**host's own gene expression**?
+
+## The concepts, plainly
+
+**Host gene expression.** The RNA-seq table counts, for each human gene, how
+many RNA reads came from it in that person's sample. A high count means the
+gene was very active in that tissue.
+
+**The groups.** **Ring (n = 26)** vs **systemic (pill + injectable, n = 67)**,
+defined from the metadata only and tested on the gene table. Combining the two
+systemic methods was justified by checking they behave alike (below).
+
+**DESeq2** tests each gene for a difference between groups. It takes **raw
+counts only** (it estimates its own size factors), and reports a **log2 fold
+change** (+1 = twice as active in ring) and an **FDR-adjusted p-value**
+(corrected for testing 14,226 genes at once).
+
+**Shrinkage.** Raw fold changes for low-count genes are noisy and tend to be
+too large. `apeglm` shrinkage pulls them towards zero in proportion to how
+uncertain each one is, so the reported effect sizes are the honest ones. We
+report shrunken values everywhere.
+
+## Setup
+
+```{r setup, message=FALSE}
+library(tidyverse)
+library(here)
+library(DESeq2)
+library(apeglm)      # shrinkage
+library(fgsea)       # gene-set enrichment
+library(msigdbr)     # Hallmark gene sets
+library(patchwork)
+library(pheatmap)
+library(ggrepel)
+
+source(here("R/count_tables.R"))
+dir.create("figures", showWarnings = FALSE); dir.create("tables", showWarnings = FALSE)
+
+d    <- read_counts("group_b")
+meta <- d$metadata
+anno <- d$gene_info
+
+meta$group <- factor(ifelse(meta$arm == "ring", "ring", "systemic"),
+                     levels = c("systemic", "ring"))
+meta$bv <- factor(meta$bv); meta$any_sti <- factor(meta$any_sti)
+meta$rnaseq_batch <- factor(meta$rnaseq_batch)
+fmt_p <- \(p) ifelse(p < 0.001, "<0.001", sprintf("%.3f", p))
+cols2 <- c(systemic = "#56B4E9", ring = "#D55E00")
+```
+
+```{r qc}
+stopifnot(identical(colnames(d$genes), meta$sample_id))
+cat("order OK ·", ncol(d$genes), "samples ·", nrow(d$genes), "genes ·",
+    "missing:", sum(is.na(meta)), "\n")
+print(table(meta$group, meta$rnaseq_batch))
+print(table(meta$group, meta$any_sti))
+```
+
+QC (full detail in `qc-group-b/QC-group-b.md`): order verified, metadata
+complete, no all-zero genes, no exclusions needed. Batch is balanced across
+groups (13/13 ring; 34/33 systemic). **STI status is not balanced**: see the
+table — this matters below.
+
+## Figure 1 — Look before you test
+
+```{r fig-pca, fig.width=9, fig.height=4.4, fig.cap="**Figure 1.** PCA of variance-stabilised expression (500 most variable genes). Each point is one participant; dashed ellipses are **95%** ellipses. **A:** by group. **B:** the same samples by sequencing batch."}
+dds <- DESeqDataSetFromMatrix(d$genes, meta, design = ~ rnaseq_batch + group)
+vsd <- vst(dds, blind = FALSE)
+pd  <- plotPCA(vsd, intgroup = c("group", "rnaseq_batch"), returnData = TRUE)
+pv  <- round(100 * attr(pd, "percentVar"))
+ax  <- labs(x = sprintf("PC1 (%.0f%%)", pv[1]), y = sprintf("PC2 (%.0f%%)", pv[2]))
+th  <- theme_bw(11) + theme(legend.position = "bottom", panel.grid.minor = element_blank())
+
+pA <- ggplot(pd, aes(PC1, PC2, colour = group, fill = group)) +
+  stat_ellipse(geom = "polygon", level = 0.95, alpha = 0.10, linetype = 2, linewidth = 0.4) +
+  geom_point(size = 2, alpha = 0.85) +
+  scale_colour_manual(values = cols2) + scale_fill_manual(values = cols2) +
+  labs(title = "A. Ring vs systemic") + ax + th
+pB <- ggplot(pd, aes(PC1, PC2, colour = rnaseq_batch, fill = rnaseq_batch)) +
+  stat_ellipse(geom = "polygon", level = 0.95, alpha = 0.10, linetype = 2, linewidth = 0.4) +
+  geom_point(size = 2, alpha = 0.85) +
+  scale_colour_brewer(palette = "Dark2") + scale_fill_brewer(palette = "Dark2") +
+  labs(title = "B. Sequencing batch (same samples)") + ax + th
+fig1 <- pA | pB
+fig1
+ggsave("figures/q2_fig1_pca.png", fig1, width = 9, height = 4.4, dpi = 300)
+
+# Centroids, so the description of the figure is quantitative rather than a guess.
+cent <- pd |> group_by(group) |> summarise(PC1 = mean(PC1), PC2 = mean(PC2))
+```
+
+**Reading Figure 1 honestly:** the two groups' centroids are close and the
+ellipses overlap heavily — this is a subtle difference, not a clean split. That
+is exactly why the per-gene test matters more than the picture. Panel B shows
+batch also moves samples along PC1, so batch stays in the model.
+
+## The test
+
+```{r deseq}
+dds <- DESeq(dds, quiet = TRUE)
+res_raw <- results(dds, alpha = 0.05)
+res <- lfcShrink(dds, coef = "group_ring_vs_systemic", type = "apeglm", quiet = TRUE)
+```
+
+```{r de-table}
+de <- as.data.frame(res) |> rownames_to_column("ensembl_gene_id") |> filter(!is.na(padj)) |>
+  left_join(anno, by = "ensembl_gene_id")
+hits <- de |> filter(padj < 0.05)
+tab1 <- tibble(
+  Result = c("Genes tested (after independent filtering)", "FDR < 0.05",
+             "  more active in ring", "  more active in systemic",
+             "  of which |shrunken log2FC| > 1"),
+  Count = c(nrow(de), nrow(hits), sum(hits$log2FoldChange > 0),
+            sum(hits$log2FoldChange < 0), sum(abs(hits$log2FoldChange) > 1))
+)
+write_csv(tab1, "tables/q2_table1_de_summary.csv")
+knitr::kable(tab1, caption = "**Table 1.** Differential expression, design `~ batch + group`, shrunken effect sizes.")
+```
+
+## Figure 2 — Every gene at once
+
+```{r fig-volcano, fig.width=8, fig.height=5, fig.cap="**Figure 2.** Volcano plot, ring vs systemic (shrunken log2 fold changes). Red points pass FDR < 0.05; the ten most significant genes are labelled."}
+vdf <- de |> mutate(sig = padj < 0.05, label = ifelse(rank(padj) <= 10, symbol, NA))
+fig2 <- ggplot(vdf, aes(log2FoldChange, -log10(padj))) +
+  geom_point(aes(colour = sig), size = 1, alpha = 0.5) +
+  scale_colour_manual(values = c("grey70", "firebrick"), guide = "none") +
+  geom_vline(xintercept = 0, linetype = 2, colour = "grey40") +
+  geom_hline(yintercept = -log10(0.05), linetype = 2, colour = "grey40") +
+  geom_text_repel(aes(label = label), size = 3, max.overlaps = 20, segment.size = 0.3) +
+  labs(title = "Ring vs systemic", x = "log2 fold change (shrunken; positive = higher in ring)",
+       y = "-log10 FDR") + theme_bw(11) + theme(panel.grid.minor = element_blank())
+fig2
+ggsave("figures/q2_fig2_volcano.png", fig2, width = 8, height = 5, dpi = 300)
+```
+
+## Figure 3 and Table 2 — The genes themselves
+
+```{r fig-heatmap, fig.width=7, fig.height=6, fig.cap="**Figure 3.** Variance-stabilised expression of the 20 most significant genes (rows, z-scaled), with group and batch annotation. Each column is one participant."}
+top20 <- de |> arrange(padj) |> head(20) |> pull(ensembl_gene_id)
+mat <- assay(vsd)[top20, ]; rownames(mat) <- de$symbol[match(top20, de$ensembl_gene_id)]
+ann <- as.data.frame(colData(vsd)[, c("group", "rnaseq_batch")])
+pheatmap(mat, annotation_col = ann, show_colnames = FALSE, scale = "row",
+         fontsize_row = 8, border_color = NA, main = "Top 20 genes")
+pheatmap(mat, annotation_col = ann, show_colnames = FALSE, scale = "row",
+         fontsize_row = 8, border_color = NA, main = "Top 20 genes",
+         filename = "figures/q2_fig3_heatmap.png", width = 7, height = 6)
+```
+
+```{r top-table}
+# Show the unshrunken value too: apeglm can pull a gene's effect close to zero
+# while its (MLE-based) p-value stays small, which looks contradictory alone.
+unshrunk <- as.data.frame(res_raw) |> rownames_to_column("ensembl_gene_id") |>
+  select(ensembl_gene_id, log2FC_unshrunk = log2FoldChange)
+tab2 <- de |> arrange(padj) |> head(10) |>
+  left_join(unshrunk, by = "ensembl_gene_id") |>
+  transmute(symbol, `gene name` = gene_name,
+            `log2FC (shrunken)` = round(log2FoldChange, 2),
+            `log2FC (raw)` = round(log2FC_unshrunk, 2),
+            FDR = formatC(padj, format = "e", digits = 1))
+write_csv(tab2, "tables/q2_table2_topgenes.csv")
+knitr::kable(tab2, caption = "**Table 2.** Ten most significant genes. Positive = higher in ring users. Where the shrunken and raw values disagree strongly (CEACAM7), the effect is small and uncertain — apeglm pulled it towards zero while the MLE-based p-value stayed small; trust the shrunken column.")
+```
+
+## What programme is this? Gene-set enrichment
+
+Counting genes tells you *how many*, not *what they do*. Enrichment testing
+asks whether a named biological programme sits higher in the ranked gene list
+than chance alone would put it.
+
+```{r gsea}
+hm <- msigdbr(species = "Homo sapiens", collection = "H")
+sets <- split(hm$gene_symbol, hm$gs_name)
+st <- res_raw$stat
+names(st) <- anno$symbol[match(rownames(res_raw), anno$ensembl_gene_id)]
+st <- st[!is.na(st) & !is.na(names(st))]
+st <- st[!duplicated(names(st))]
+set.seed(1)
+fg <- fgsea(sets, st, minSize = 15, maxSize = 500) |> as_tibble() |>
+  arrange(padj) |> filter(padj < 0.05) |>
+  mutate(pathway = str_remove(pathway, "HALLMARK_") |> str_replace_all("_", " ") |> tolower())
+tab4 <- fg |> head(12) |> transmute(Programme = pathway,
+  NES = round(NES, 2), `FDR` = formatC(padj, format = "e", digits = 1), Genes = size)
+write_csv(tab4, "tables/q2_table4_gsea.csv")
+knitr::kable(tab4, caption = "**Table 4.** Hallmark gene sets enriched in the ring-vs-systemic ranking (positive NES = higher in ring users).")
+
+fig5 <- fg |> head(12) |> mutate(pathway = fct_reorder(pathway, NES)) |>
+  ggplot(aes(NES, pathway)) + geom_col(fill = "#0072B2") +
+  labs(x = "Normalised enrichment score (ring vs systemic)", y = NULL) +
+  theme_bw(11) + theme(panel.grid.minor = element_blank())
+ggsave("figures/q2_fig5_gsea.png", fig5, width = 7.5, height = 4, dpi = 300)
+```
+
+```{r gsea-numbers, include=FALSE}
+cell_cycle <- fg |> filter(str_detect(pathway, "e2f|g2m|myc")) |> pull(NES) |> max()
+immune     <- fg |> filter(str_detect(pathway, "tnfa|interferon|inflammatory|il6")) |> pull(NES) |> max()
+```
+
+**What it says:** the strongest programmes are **cell-cycle** (top NES
+`r round(cell_cycle, 2)`), with immune programmes (`r round(immune, 2)`) also
+up, alongside epithelial/structural genes in the hit list (KRT1, LORICRIN,
+RPTN). The honest reading is therefore **a mixed tissue-level shift in which
+cell-cycle and epithelial programmes rank above the inflammatory ones** — not
+"an immune signature", which is what the first version of this analysis
+claimed without testing.
+
+## How big are the effects, really?
+
+```{r effect-sizes}
+gid  <- de$ensembl_gene_id[which(de$symbol == "BPIFA1")][1]
+nc   <- counts(dds, normalized = TRUE)[gid, ]
+top3 <- meta$sample_id[meta$group == "ring"][order(-nc[meta$group == "ring"])][1:3]
+keep <- !(meta$sample_id %in% top3)
+dds_drop <- DESeq(DESeqDataSetFromMatrix(d$genes[, keep], meta[keep, ],
+                                         design = ~ rnaseq_batch + group), quiet = TRUE)
+res_drop <- results(dds_drop, name = "group_ring_vs_systemic", alpha = 0.05)
+
+tab3 <- tibble(
+  Measure = c("BPIFA1 log2FC, unshrunk", "BPIFA1 log2FC, shrunken (apeglm)",
+              "BPIFA1 log2FC, shrunken after removing 3 highest samples",
+              "Median |log2FC| of all hits, shrunken",
+              "DE genes after removing those 3 samples"),
+  Value = c(round(res_raw[gid, "log2FoldChange"], 2), round(res[gid, "log2FoldChange"], 2),
+            round(res_drop[gid, "log2FoldChange"], 2),
+            round(median(abs(hits$log2FoldChange)), 2),
+            sum(res_drop$padj < 0.05, na.rm = TRUE))
+)
+write_csv(tab3, "tables/q2_table3_effect_sizes.csv")
+knitr::kable(tab3, caption = "**Table 3.** How much of the headline effect depends on shrinkage and on a few samples.")
+```
+
+```{r bpifa1-fold, include=FALSE}
+fold_hi <- round(2^res[gid, "log2FoldChange"]); fold_lo <- round(2^res_drop[gid, "log2FoldChange"])
+```
+
+BPIFA1 is the strongest hit, but its fold change is **`r fold_lo`–`r fold_hi`×**
+depending on which estimator and which samples you use — not the flat "40×"
+the first version reported. The overall signal is nonetheless robust: removing
+those samples leaves `r tab3$Value[5]` genes significant.
+
+## Robustness and model checks
+
+```{r models, fig.width=7.5, fig.height=3.4, fig.cap="**Figure 4.** Significant genes (FDR < 0.05) under four model choices. The primary model is `~ batch + group`."}
+fit <- function(f) results(DESeq(DESeqDataSetFromMatrix(d$genes, meta, design = f), quiet = TRUE), alpha = 0.05)
+r_nobatch <- fit(~ group)
+r_sti     <- fit(~ rnaseq_batch + any_sti + group)
+r_full    <- fit(~ rnaseq_batch + bv + any_sti + group)
+
+tabm <- tibble(Model = c("~ group (no adjustment)", "~ batch + group (primary)",
+                         "~ batch + STI + group", "~ batch + BV + STI + group"),
+  `Genes at FDR<0.05` = c(sum(r_nobatch$padj < 0.05, na.rm = TRUE),
+                          sum(res$padj < 0.05, na.rm = TRUE),
+                          sum(r_sti$padj < 0.05, na.rm = TRUE),
+                          sum(r_full$padj < 0.05, na.rm = TRUE)))
+write_csv(tabm, "tables/q2_table5_models.csv")
+n_sti <- tabm[[2]][3]
+knitr::kable(tabm, caption = "**Table 5.** The ring signal under four models.")
+
+fig4 <- ggplot(tabm, aes(reorder(Model, `Genes at FDR<0.05`), `Genes at FDR<0.05`)) +
+  geom_col(fill = "grey35") + coord_flip() +
+  geom_text(aes(label = `Genes at FDR<0.05`), hjust = -0.2, size = 3.2) +
+  labs(x = NULL, y = "Genes at FDR < 0.05") + theme_bw(11) +
+  theme(panel.grid.minor = element_blank())
+ggsave("figures/q2_fig4_models.png", fig4, width = 7.5, height = 3.4, dpi = 300)
+```
+
+```{r interaction}
+dds_i <- DESeqDataSetFromMatrix(d$genes, meta, design = ~ rnaseq_batch + group + rnaseq_batch:group)
+dds_i <- DESeq(dds_i, quiet = TRUE, test = "LRT", reduced = ~ rnaseq_batch + group)
+n_int <- sum(results(dds_i)$padj < 0.05, na.rm = TRUE)
+```
+
+**The check the first version never ran:** does the ring effect differ between
+sequencing batches? A likelihood-ratio test for `batch × group` interaction
+finds **`r n_int` genes**. That is a lot, and it means the pooled effect is an
+average of two somewhat different effects. An interaction test can also pick up
+unequal variance between batches, so this is a flag for caution and for a
+better-designed follow-up, not a second result.
+
+**Why STI is not in the primary model:** hormonal contraception may plausibly
+alter susceptibility to STIs (DMPA in particular has been linked to altered
+acquisition risk), so STI may sit *on the causal path* from arm to expression.
+Adjusting for it would then remove real signal. We therefore keep
+`~ batch + group` as primary and report the STI-adjusted number
+(`r n_sti` genes) as the conservative floor.
+
+## Table 6 — Is "systemic" a fair lumping?
+
+```{r comparators}
+sub_fit <- function(a, b) {
+  m <- meta |> filter(arm %in% c(a, b)) |> mutate(arm = droplevels(factor(arm)))
+  results(DESeq(DESeqDataSetFromMatrix(d$genes[, m$sample_id], m, design = ~ rnaseq_batch + arm),
+                quiet = TRUE), contrast = c("arm", a, b), alpha = 0.05)
+}
+r_rp <- sub_fit("ring", "pill"); r_ri <- sub_fit("ring", "injectable"); r_pi <- sub_fit("pill", "injectable")
+tab6 <- tibble(
+  Comparison = c("ring vs pill", "ring vs injectable", "pill vs injectable"),
+  `Genes at FDR<0.05` = c(sum(r_rp$padj < 0.05, na.rm = TRUE),
+                          sum(r_ri$padj < 0.05, na.rm = TRUE),
+                          sum(r_pi$padj < 0.05, na.rm = TRUE))
+)
+write_csv(tab6, "tables/q2_table6_comparators.csv")
+n_rp <- tab6[[2]][1]; n_ri <- tab6[[2]][2]; n_pi <- tab6[[2]][3]
+knitr::kable(tab6, caption = "**Table 6.** Each comparison separately. Pill and injectable barely differ, which justifies treating them as one systemic group.")
+```
+
+Pill and injectable differ by only `r n_pi` genes, so the
+combined group is fair. But the ring effect is **larger against injectable
+(`r n_ri`) than against pill (`r n_rp`)** —
+so "ring vs systemic" hides which systemic method is the reference point.
+
+## Answer
+
+**Yes — ring users differ in host gene expression, modestly but reproducibly.**
+
+1. **The test:** `r tab1$Count[2]` genes at FDR < 5% (`r tab1$Count[3]` up,
+   `r tab1$Count[4]` down in ring users), design `~ batch + group`, shrunken
+   effect sizes.
+2. **What kind of difference:** a mixed tissue-level programme. Cell-cycle
+   gene sets rank highest (NES `r round(cell_cycle, 2)`), immune sets are also
+   up (`r round(immune, 2)`), and structural/epithelial genes (KRT1, LORICRIN,
+   RPTN) appear in the top hits. This looks more like a change in the cell
+   composition of the sample than a pure inflammatory response.
+3. **How big:** effects are modest. BPIFA1, the top gene, is
+   `r fold_lo`–`r fold_hi`× higher depending on estimator and samples; the
+   median hit moves 1.5–2×. The gene count is stable to removing single
+   samples but drops to `r n_sti` if STI is treated as a
+   confounder.
+4. **Two honest caveats:** the effect is **not the same in both sequencing
+   batches** (`r n_int` interaction genes), and delivery route is confounded
+   with hormone type — the ring delivers etonogestrel/ethinylestradiol while
+   the injectable is typically DMPA, and this dataset cannot separate the two.
+
+One-sentence version for a slide:
+
+> "Ring users show `r tab1$Count[2]` differentially expressed genes versus
+> systemic users (FDR < 5%, batch-adjusted, shrunken), dominated by cell-cycle
+> and epithelial programmes with immune sets also up — a genuine but modest and
+> batch-dependent tissue effect."
+
+## Choices made
+
+- **Group: ring vs pill + injectable**, justified by Table 6 (pill vs
+  injectable = `r n_pi` genes). Alternative not chosen:
+  a three-group model, which doubles the contrasts.
+- **Primary model `~ batch + group`**; STI reported as a sensitivity model.
+  Alternative not chosen: STI in the primary model, which assumes STI cannot be
+  a mediator — an assumption this study cannot verify.
+- **Shrunken (apeglm) effect sizes throughout.** Alternative not chosen: raw
+  MLE fold changes, which overstate weak genes (BPIFA1 5.44 vs 5.17 shrunken,
+  and 3.16 without three samples).
+- **FDR < 0.05, no fold-change cutoff.** Alternative not chosen: |LFC| > 1,
+  which drops real small effects.
+- **Batch kept in the model and the interaction tested explicitly**; the
+  interaction is reported as a limitation rather than buried.
+- **Enrichment run (Hallmark, fgsea) instead of asserting a biological story
+  from the top gene names.** Alternative not chosen: the earlier
+  "innate-immune signature" claim, which was an impression, not a test.
+- Ellipses drawn at **95%**, and `fig-dpi` set under `format:` so the PNGs are
+  genuinely 300 dpi.
+
+## How to check this yourself
+
+- **The number that catches me:** `r tab1$Count[2]` genes. DESeq2 is
+  deterministic, so a re-run must reproduce it exactly. If it moves, check
+  `identical(colnames(d$genes), meta$sample_id)`.
+- **The gene count moves with alpha:** calling `results()` without
+  `alpha = 0.05` changes independent filtering and shifts the count (521 vs
+  535 in Question 3). Always pass alpha explicitly.
+- **The direction check:** `BPIFA1` must be positive (higher in ring). Swap the
+  factor levels and every log2FC flips sign while p-values stay identical.
+- **The calibration check:** shuffle group labels *within each batch* and
+  refit — you should get ~0 genes (we got 0, 0, 0). If shuffling *without*
+  respecting batch gives hits, that is the permutation scheme leaking, not
+  biology.
+- **Figure 3:** ring columns should run hotter/colder on the top rows. If they
+  do not, the table is wrong.

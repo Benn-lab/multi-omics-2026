@@ -1,0 +1,6 @@
+Measure,Value
+"BPIFA1 log2FC, unshrunk",5.44
+"BPIFA1 log2FC, shrunken (apeglm)",5.17
+"BPIFA1 log2FC, shrunken after removing 3 highest samples",3.16
+"Median |log2FC| of all hits, shrunken",0.67
+DE genes after removing those 3 samples,193

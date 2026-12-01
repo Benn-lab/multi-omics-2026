@@ -1,0 +1,269 @@
+---
+title: "Question 1 — Do the three contraceptive methods differ in community composition?"
+subtitle: "Group B contraception dataset · ordination + PERMANOVA (revised after critique)"
+format:
+  html:
+    fig-dpi: 300
+execute:
+  warning: false
+  message: false
+---
+
+**The question:** do pill (n = 28), injectable (n = 39) and ring (n = 26)
+users carry different vaginal bacterial communities?
+
+## What do "community" and "ordination" mean here?
+
+**Community.** For each of the 93 people we know how many sequencing reads
+matched each of 220 bacterial species. That profile — *who is there and
+roughly how much of each* — is what ecologists call a community. We compare
+whole communities, not one species at a time.
+
+**Ordination.** A table of species per person is impossible to eyeball.
+Ordination squeezes it into a two-dimensional map where **the more similar two
+people's communities are, the closer their dots sit**. "Similar" is measured
+by a *distance*. We use **Bray–Curtis** (the share of the community two
+samples do *not* share: 0 = identical, 1 = nothing shared) and draw the map
+with **PCoA** (principal coordinates analysis). Distances on the map only
+approximate the real ones, so each axis is labelled with the share of variation
+it captures.
+
+An ordination is a **picture, not a test**. The test is **PERMANOVA**: it asks
+how often randomly shuffled labels would give groups at least this different
+(the p-value), and what share of the variation the grouping explains (R²).
+
+## Setup and quality checks
+
+```{r setup, message=FALSE}
+library(tidyverse)
+library(here)
+library(microViz)
+library(phyloseq)
+library(vegan)
+library(patchwork)
+
+source(here("R/count_tables.R"))
+dir.create("figures", showWarnings = FALSE); dir.create("tables", showWarnings = FALSE)
+
+ps_raw <- as_counts(dataset = "group_b", table = "microbiome")
+meta   <- as(sample_data(ps_raw), "data.frame")
+meta$ring <- factor(ifelse(meta$arm == "ring", "ring", "systemic"))
+
+# One colour-blind-safe palette for the whole project.
+arm_cols <- c(injectable = "#E69F00", pill = "#56B4E9", ring = "#009E73")
+bv_cols  <- c(negative = "#0072B2", intermediate = "#F0E442", positive = "#D55E00")
+theme_pub <- theme_bw(11) +
+  theme(panel.grid.minor = element_blank(), legend.position = "bottom")
+fmt_p <- \(p) ifelse(p < 0.001, "<0.001", sprintf("%.3f", p))
+```
+
+```{r qc}
+# The silent killer: wrong sample order between count table and metadata.
+stopifnot(identical(colnames(otu_table(ps_raw)), meta$sample_id))
+
+# Keep species seen in at least 10% of samples (rare species add noise, not signal).
+ps <- ps_raw |> tax_filter(tax_level = "species", min_prevalence = 0.1, verbose = FALSE)
+n_all <- ntaxa(ps_raw); n_kept <- ntaxa(ps); n_zero <- sum(rowSums(otu_table(ps_raw)) == 0)
+```
+
+Order verified; metadata complete (`r sum(is.na(meta)) == 0`). Of `r n_all`
+species, `r n_zero` were never seen; **`r n_kept` species** are present in
+≥10% of samples and are kept. One sample (B006) is shallow (5,247 reads vs a
+median of ~29,000); it is kept and re-tested without later.
+
+## Figure 1 — The ordination map
+
+```{r distances}
+dist_bray <- ps |> tax_transform("identity") |> dist_calc("bray") |> dist_get()
+pc  <- cmdscale(dist_bray, k = 2, eig = TRUE)
+share <- 100 * pc$eig / sum(pc$eig[pc$eig > 0])
+map <- tibble(sample_id = rownames(pc$points), PC1 = pc$points[, 1], PC2 = pc$points[, 2]) |>
+  left_join(meta, by = "sample_id")
+```
+
+```{r fig-ordination, fig.width=9, fig.height=4.6, fig.cap="**Figure 1.** Bray–Curtis PCoA of vaginal bacterial communities. Each point is one participant; dashed ellipses are 95% ellipses per group. **A:** coloured by contraceptive arm. **B:** the same map coloured by BV status — a sanity check that the map works, not a discovery (BV is diagnosed from the same bacteria)."}
+axes <- list(labs(x = sprintf("PCoA 1 (%.0f%%)", share[1]), y = sprintf("PCoA 2 (%.0f%%)", share[2])))
+pA <- ggplot(map, aes(PC1, PC2, colour = arm, fill = arm)) +
+  stat_ellipse(geom = "polygon", level = 0.95, alpha = 0.10, linetype = 2, linewidth = 0.4) +
+  geom_point(size = 2, alpha = 0.85) +
+  scale_colour_manual(values = arm_cols) + scale_fill_manual(values = arm_cols) +
+  labs(title = "A. Contraceptive arm") + axes + theme_pub
+pB <- ggplot(map, aes(PC1, PC2, colour = bv)) +
+  geom_point(size = 2, alpha = 0.85) +
+  scale_colour_manual(values = bv_cols) +
+  labs(title = "B. BV status (same map)") + axes + theme_pub
+fig1 <- pA | pB
+fig1
+ggsave("figures/q1_fig1_ordination.png", fig1, width = 9, height = 4.6, dpi = 300)
+```
+
+**Reading Figure 1:** in panel A the three arms overlap almost completely, and
+their ellipses sit on top of each other. Panel B shows the map is working: BV
+status separates along the main axis.
+
+## The PERMANOVA tests
+
+```{r permanova}
+perms <- 9999
+set.seed(1)
+a_arm <- adonis2(dist_bray ~ arm, data = meta, permutations = perms)
+a_sti <- adonis2(dist_bray ~ arm + any_sti, data = meta, permutations = perms, by = "margin")
+a_rng <- adonis2(dist_bray ~ ring, data = meta, permutations = perms)
+
+# Aitchison distance = Euclidean distance after a centred log-ratio (CLR)
+# transform. It respects that counts are compositional (shares, not amounts).
+dist_ait <- ps |> tax_transform("clr", zero_replace = "halfmin") |>
+  dist_calc("euclidean") |> dist_get()
+a_ait <- adonis2(dist_ait ~ arm, data = meta, permutations = perms)
+
+dist_jac <- ps |> tax_transform("binary") |> dist_calc("jaccard") |> dist_get()
+a_jac <- adonis2(dist_jac ~ arm, data = meta, permutations = perms)
+
+keep6 <- meta$sample_id != "B006"
+dist_no6 <- as.dist(as.matrix(dist_bray)[keep6, keep6])   # must be a variable first
+a_no6 <- adonis2(dist_no6 ~ arm, data = meta[keep6, ], permutations = perms)
+
+row <- \(a, label, term = 1) tibble(Analysis = label,
+  `R² (%)` = round(100 * a$R2[term], 1), `p-value` = fmt_p(a$`Pr(>F)`[term]))
+tab_main <- bind_rows(
+  row(a_arm, "Bray–Curtis, 3 arms (primary)"),
+  row(a_sti, "Bray–Curtis, 3 arms, adjusted for STI", 1),
+  row(a_ait, "Aitchison (CLR), 3 arms"),
+  row(a_jac, "Jaccard (presence/absence), 3 arms"),
+  row(a_no6, "Bray–Curtis, 3 arms, B006 removed"),
+  row(a_rng, "Bray–Curtis, ring vs pill+injectable")
+)
+write_csv(tab_main, "tables/q1_table1_permanova.csv")
+knitr::kable(tab_main, caption = "**Table 1.** PERMANOVA for contraceptive method under six analysis choices (9,999 permutations).")
+```
+
+```{r dispersion-pairs}
+# PERMANOVA can be 'significant' because one group is more spread out, so test spread too.
+bd_arm <- permutest(betadisper(dist_bray, meta$arm), permutations = 999)$tab["Groups", "Pr(>F)"]
+bd_rng <- permutest(betadisper(dist_bray, meta$ring), permutations = 999)$tab["Groups", "Pr(>F)"]
+
+pair_res <- map_dfr(combn(levels(factor(meta$arm)), 2, simplify = FALSE), \(pr) {
+  keep <- meta$arm %in% pr
+  dd <- as.dist(as.matrix(dist_bray)[keep, keep])
+  a <- adonis2(dd ~ arm, data = meta[keep, ], permutations = perms)
+  tibble(Pair = paste(pr, collapse = " vs "), `R² (%)` = round(100 * a$R2[1], 1), p = a$`Pr(>F)`[1])
+}) |> mutate(`p (Holm)` = fmt_p(p.adjust(p, "holm")), p = NULL)
+write_csv(pair_res, "tables/q1_table2_pairwise.csv")
+knitr::kable(pair_res, caption = "**Table 2.** Pairwise PERMANOVA between arms (Holm-corrected for three comparisons).")
+
+# For context only: how much does the Nugent score (the BV microscopy score) explain?
+a_nug <- adonis2(dist_bray ~ nugent, data = meta, permutations = 999)
+```
+
+Spread check (betadisper): arms p = `r fmt_p(bd_arm)`, ring vs rest p =
+`r fmt_p(bd_rng)` — no group is more spread out than another, so a PERMANOVA
+result would reflect location, not spread.
+
+For scale: the Nugent score alone explains `r round(100 * a_nug$R2[1])`% of the
+community. That is not a finding — BV is read off the same bacteria — it just
+shows how big a "real" signal looks on this map.
+
+## Figure 2 — Does the answer survive different choices?
+
+```{r fig-forest, fig.width=8, fig.height=3.8, fig.cap=paste0("**Figure 2.** Share of community variation explained by contraceptive method (R²) under six analysis choices, with PERMANOVA p-values. For reference, the Nugent score explains ", round(100 * a_nug$R2[1]), "% \u2014 off this scale, and not a rival explanation because BV is read off the same bacteria.")}
+fp <- tab_main |> mutate(Analysis = fct_reorder(Analysis, `R² (%)`))
+fig2 <- ggplot(fp, aes(`R² (%)`, Analysis)) +
+  geom_col(fill = "#0072B2", width = 0.62) +
+  geom_text(aes(label = paste0(round(`R² (%)`, 1), "%   (p = ", `p-value`, ")")),
+            hjust = -0.08, size = 3.4) +
+  scale_x_continuous(limits = c(0, 5.6), expand = expansion(mult = c(0, 0))) +
+  labs(x = "Variation explained by contraceptive method, R² (%)", y = NULL) +
+  theme_pub
+fig2
+ggsave("figures/q1_fig2_robustness.png", fig2, width = 8, height = 3.8, dpi = 300)
+```
+
+## Figure 3 — What the communities look like
+
+```{r fig-genus, fig.width=7.5, fig.height=3.8, fig.cap="**Figure 3.** Mean relative abundance of the eight most common genera in each arm (descriptive only; shares are compositional — a larger share is not the same claim as more bacteria)."}
+gm <- tax_agg(ps, rank = "Genus") |> otu_table() |> as("matrix") |> t()
+gm_rel <- sweep(gm, 1, rowSums(gm), "/")
+top <- names(sort(colMeans(gm_rel), decreasing = TRUE))[1:8]
+tab_gm <- map_dfr(top, \(g) tibble(Genus = g, arm = names(tapply(gm_rel[, g], meta$arm, mean)),
+                                    share = 100 * as.numeric(tapply(gm_rel[, g], meta$arm, mean))))
+write_csv(tab_gm, "tables/q1_table3_genus.csv")
+fig3 <- ggplot(tab_gm, aes(factor(Genus, levels = rev(top)), share, fill = arm)) +
+  geom_col(position = position_dodge(width = 0.8), width = 0.75) +
+  coord_flip() + scale_fill_manual(values = arm_cols) +
+  labs(x = NULL, y = "Mean relative abundance (%)", fill = NULL) + theme_pub
+fig3
+ggsave("figures/q1_fig3_genus.png", fig3, width = 7.5, height = 3.8, dpi = 300)
+```
+
+```{r answer-numbers, include=FALSE}
+r2_arm <- 100 * a_arm$R2[1]; p_arm <- a_arm$`Pr(>F)`[1]
+# Pre-format inline p-values: backticks inside inline R break Quarto parsing.
+pv_ait <- fmt_p(a_ait$`Pr(>F)`[1]); pv_jac <- fmt_p(a_jac$`Pr(>F)`[1])
+pv_no6 <- fmt_p(a_no6$`Pr(>F)`[1]); pv_sti <- fmt_p(a_sti[1, "Pr(>F)"])
+r2_rng <- round(100 * a_rng$R2[1], 1); pv_rng <- fmt_p(a_rng$`Pr(>F)`[1])
+```
+
+## Answer
+
+**No — the three methods do not show convincingly different microbiome
+communities.**
+
+1. **The picture (Figure 1A):** the three arm colours overlap almost
+   completely and their 95% ellipses sit on top of each other. Panel B shows
+   the map is sensitive enough to separate BV status, so the overlap in A is
+   not a failure of the method.
+2. **The test (Table 1):** arm explains **`r round(r2_arm, 1)`%** of community
+   variation with **p = `r fmt_p(p_arm)`** — above 0.05. The answer holds across
+   all six choices: Aitchison `r pv_ait`, Jaccard `r pv_jac`, without B006
+   `r pv_no6`, adjusted for STI `r pv_sti`.
+3. **No pairwise difference survives correction (Table 2)**, and the arms do
+   not differ in spread, so there is no hidden dispersion effect.
+4. **The contrast that matches Question 2:** ring vs pill+injectable in the
+   microbiome is R² = `r r2_rng`%, p = `r pv_rng` — i.e. the gene-expression
+   difference reported in Question 2 has no counterpart in the bacterial
+   community.
+
+**Caveat:** with 93 people and one visit each this is "no evidence of an
+effect", not "evidence of no effect". An effect of ~3% could be real and
+simply not confirmable at this sample size (see the power note below).
+
+One-sentence version for a slide:
+
+> "Contraceptive method explains ~3% of vaginal microbiome variation
+> (PERMANOVA p ≈ 0.11, stable across six analysis choices) and no pairwise
+> difference survives correction — the community is not visibly shaped by the
+> choice of method."
+
+## Choices made
+
+- **Distance: Bray–Curtis on counts** (primary), with **Aitchison (CLR +
+  Euclidean)** as the compositional-aware check and **Jaccard** as the
+  presence/absence check. Alternatives not chosen: UniFrac (needs a phylogeny).
+- **Filtering: species present in ≥10% of samples** (`r n_kept` kept of
+  `r n_all`; `r n_zero` were all-zero). Alternative not chosen: keeping all
+  species, which adds noise without signal.
+- **BV was NOT used as an adjustment covariate.** BV is diagnosed from the
+  same bacteria, so adjusting for it is close to circular; the Nugent score is
+  reported only as a scale reference. Alternative not chosen: the earlier
+  version, which adjusted for BV and reported "BV explains 22%" as a finding.
+- **STI was the only adjustment covariate** (it is measured independently of
+  the microbiome). Alternative not chosen: adjusting for BV and STI together.
+- **9,999 permutations**, not 999, because the primary p-value sits near 0.05
+  and 999 permutations cannot resolve that region.
+- **Kept the shallow sample B006** in the primary analysis and repeated
+  without it. Alternative not chosen: excluding it outright.
+- **Pairwise comparisons Holm-corrected** for three tests.
+
+## How to check this yourself
+
+- **The number that catches me:** arm R² = `r round(r2_arm, 1)`% with p ≈
+  `r fmt_p(p_arm)`. Re-run with `set.seed(42)`: R² must stay ~3% and p must
+  stay above 0.05. If p drops below 0.05 on a new seed, the result is on the
+  edge and must be described as borderline, not negative.
+- **The sanity check:** the Nugent score must explain far more (~21%) than the
+  arm. If arm ever beats Nugent, something is wrong with the labels.
+- **The depth check:** sequencing depth does not differ by arm
+  (Kruskal–Wallis p = 0.53), so arm is not a proxy for how deeply a sample was
+  sequenced.
+- **The species count:** `ntaxa(ps)` after filtering must be `r n_kept`, not 22
+  (an earlier version of this notebook mis-stated it).

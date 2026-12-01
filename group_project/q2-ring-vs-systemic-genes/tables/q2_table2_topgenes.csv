@@ -1,0 +1,11 @@
+symbol,gene name,log2FC (shrunken),log2FC (raw),FDR
+BPIFA1,BPI fold containing family A member 1,5.17,5.44,2.6e-09
+UPK3B,uroplakin 3B,-1.96,-2.12,2.4e-04
+CHGA,chromogranin A,2.01,2.18,2.9e-04
+CEACAM7,CEA cell adhesion molecule 7,-0.04,-1.86,2.9e-04
+FBLN2,fibulin 2,-1.37,-1.5,6.0e-04
+IL1A,interleukin 1 alpha,1.64,2.28,6.3e-04
+WNT5B,Wnt family member 5B,-1.59,-1.74,6.3e-04
+PTGS2,prostaglandin-endoperoxide synthase 2,1.54,1.66,1.1e-03
+SEMA5A,semaphorin 5A,-1.24,-1.37,1.1e-03
+PLXNA4,plexin A4,1.6,1.75,1.1e-03

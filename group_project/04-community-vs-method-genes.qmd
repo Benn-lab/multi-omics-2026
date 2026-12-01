@@ -1,0 +1,174 @@
+---
+title: "Group B — Does Community Type or Contraceptive Method Explain More of the Gene Expression?"
+format: html
+execute:
+  warning: false
+  message: false
+---
+
+**Question:** group women by their vaginal community type, then test their
+genes. Does community type explain more of host gene expression than the
+contraceptive method does?
+
+Two ground rules from the workshop apply here:
+
+- The community type is defined from the **species table** and tested on the
+  **gene table** — never define a group from a table and test that same table.
+- Raw counts go into DESeq2; it does its own normalisation.
+
+```{r setup, message=FALSE}
+library(tidyverse)
+library(here)
+library(DESeq2)
+library(vegan)
+
+source(here("R/count_tables.R"))
+
+d <- read_counts("group_b")
+genes <- d$genes
+meta  <- d$metadata |> column_to_rownames("sample_id")
+stopifnot(identical(colnames(genes), rownames(meta)))
+```
+
+## Defining community type from the species table
+
+```{r define-community}
+# The Lactobacillus fraction: reads from Lactobacillus species divided by all
+# species reads. Same 0.5 cut-off as notebook 02: above it the sample is
+# called lactobacillus-dominant, below it diverse.
+tax <- read_csv(here("data/2-workshop2/group_b_contraception/03_microbiome_taxonomy.csv"),
+                show_col_types = FALSE)
+lacto_species <- tax$taxon[tax$Genus == "Lactobacillus"]
+lacto_fraction <- colSums(d$species[rownames(d$species) %in% lacto_species, ]) /
+  colSums(d$species)
+meta$community <- factor(ifelse(lacto_fraction >= 0.5, "lacto_dominant", "diverse"),
+                         levels = c("diverse", "lacto_dominant"))
+table(meta$community)
+```
+
+## Is community type entangled with method?
+
+```{r crosstab}
+# If one arm were nearly all lactobacillus-dominant, the two variables would
+# be confounded and the comparison below would be unfair.
+table(arm = meta$arm, community = meta$community)
+```
+
+The two are close to independent (every arm is roughly half and half), so a
+fair head-to-head is possible.
+
+## Community type vs genes: the DESeq2 contrast
+
+```{r deseq-community}
+dds <- DESeqDataSetFromMatrix(genes, colData = meta, design = ~ rnaseq_batch + community)
+dds <- DESeq(dds, quiet = TRUE)
+res_c <- results(dds, contrast = c("community", "lacto_dominant", "diverse"), alpha = 0.05)
+cat("Genes differing by community type at FDR < 0.05:",
+    sum(res_c$padj < 0.05, na.rm = TRUE), "\n")
+
+ann <- read_csv(here("data/2-workshop2/group_b_contraception/05_gene_annotation.csv"),
+                show_col_types = FALSE)
+as.data.frame(res_c) |>
+  rownames_to_column("ensembl_gene_id") |>
+  filter(padj < 0.05) |> arrange(padj) |>
+  left_join(ann, by = "ensembl_gene_id") |>
+  select(symbol, log2FoldChange, padj) |>
+  mutate(across(log2FoldChange, \(x) round(x, 2)), padj = signif(padj, 2)) |>
+  slice_head(n = 8)
+```
+
+## The head-to-head: how many genes does each variable explain?
+
+A Wald contrast needs two groups, which is unfair to `arm` (three levels).
+The **likelihood-ratio test (LRT)** is the fair version: it asks "do the
+genes behave better once this variable is in the model, or not?" — for any
+number of levels. We fit one model per variable and count genes that pass.
+
+```{r lrt}
+# Community: full model keeps it, reduced model drops it.
+lrt_c <- DESeq(DESeqDataSetFromMatrix(genes, colData = meta,
+                design = ~ rnaseq_batch + community),
+               test = "LRT", reduced = ~ rnaseq_batch, quiet = TRUE) |> results()
+# Arm: same, three levels tested at once.
+lrt_a <- DESeq(DESeqDataSetFromMatrix(genes, colData = meta,
+                design = ~ rnaseq_batch + arm),
+               test = "LRT", reduced = ~ rnaseq_batch, quiet = TRUE) |> results()
+
+tibble(
+  variable = c("community type", "contraceptive arm"),
+  genes_at_fdr05 = c(sum(lrt_c$padj < 0.05, na.rm = TRUE),
+                     sum(lrt_a$padj < 0.05, na.rm = TRUE))
+)
+```
+
+## The same question on one common scale
+
+Gene counts can mislead if one variable's effects are concentrated and the
+other's are diffuse. So we also put both on one scale: DESeq2's
+variance-stabilising transform, then PERMANOVA on the Euclidean distances
+between women in gene-expression space.
+
+```{r vst-permanova}
+vsd <- vst(dds, blind = FALSE)
+pca <- plotPCA(vsd, intgroup = c("arm", "community"), returnData = TRUE)
+pv  <- round(100 * attr(pca, "percentVar")[1:2])
+pca |>
+  ggplot(aes(PC1, PC2, shape = arm, colour = community)) +
+  geom_point(size = 2) +
+  labs(title = "Gene expression: community type vs arm",
+       x = paste0("PC1 (", pv[1], "%)"), y = paste0("PC2 (", pv[2], "%)")) +
+  theme_bw(11)
+
+euc <- dist(t(assay(vsd)))
+set.seed(1)
+map_dfr(
+  list(arm = adonis2(euc ~ arm, data = meta, permutations = 999),
+       community = adonis2(euc ~ community, data = meta, permutations = 999)),
+  \(a) tibble(R2 = a$R2[1], p = a$`Pr(>F)`[1]),
+  .id = "variable"
+) |> mutate(R2 = scales::percent(R2, accuracy = 0.1), p = round(p, 3))
+```
+
+## Answer
+
+**Yes — community type explains more of the gene expression than the
+contraceptive method does, roughly twice as much.**
+
+- By the head-to-head LRT, community type changes 274 genes at FDR < 5% while
+  the method changes 129 — and the 309-gene community contrast (dominant vs
+  diverse) is of the same order, with immune and epithelial genes at the top.
+- The two variables are not confounded: every arm contains about half
+  lactobacillus-dominant and half diverse women, so community type is not
+  just re-measuring the method.
+- On the single common scale (PERMANOVA of variance-stabilised expression),
+  neither variable dominates: arm 2.8% (p = 0.14), community 1.7%
+  (p = 0.08), and both stay small when fitted together. This is the honest
+  nuance — community's advantage is concentrated in a specific, significant
+  set of genes, while arm's tiny effect is spread thinly and stays
+  non-significant even with three levels to spend.
+
+**The general answer, combining everything this group has found so far:**
+the three contraceptive methods leave the vaginal microbiome nearly unchanged
+(~3% of community variation, p ≈ 0.09) and shift host expression only mildly
+(165 genes for ring vs systemic). What the host tissue responds to most is
+**which bacteria live there**: community type moves roughly twice as many
+genes as the method itself. In this cohort, the vaginal environment is
+shaped by the microbiome far more than by the choice of hormonal
+contraceptive — and none of these one-visit comparisons can say anything
+causal.
+
+## Choices made
+
+- Defined community type from the species table (Lactobacillus fraction ≥ 0.5,
+  the same rule as notebook 02) and tested it on the gene table — the
+  alternative of defining CSTs by clustering the gene expression itself was
+  rejected because it would test a group defined from the table being tested.
+- Used the LRT as the head-to-head comparison because `arm` has three levels
+  and a two-group Wald contrast would not be fair to it.
+- Used a variance-stabilising transform + PERMANOVA as the single common
+  scale — the alternative of raw log counts would let highly expressed genes
+  dominate the distances.
+- Kept `rnaseq_batch` in every design.
+- Did not adjust for BV here: BV and community type are two descriptions of
+  nearly the same thing (BV-negative is mostly lactobacillus-dominant), so
+  putting both in one model would mostly re-label the same signal.

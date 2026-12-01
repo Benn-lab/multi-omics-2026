@@ -18,6 +18,8 @@ execute:
 library(tidyverse)
 library(here)
 library(DESeq2)
+library(ggrepel)   # for labelled volcano plots
+library(patchwork) # for combining plots side by side
 
 source(here("R/count_tables.R"))
 
@@ -38,7 +40,7 @@ metadata <- d$metadata |> left_join(sample_groups, by = "sample_id")
 ```
 
 ```{r}
-count(metadata, time_point, community)
+dplyr::count(metadata, time_point, community)
 ```
 
 # Exercise 1: Test the gene table with a grouping from the species table
@@ -76,6 +78,43 @@ Tomorrow's notebook reads that file.
 - Do the first five count-table columns match the first five `sample_id` values, in order?
   - *Your answer:*
 
+```{r ex1-step1-run-deseq}
+# --- Exercise 1, Step 1: the gene table against community -----------------
+
+# Keep only the week 18 samples
+meta18 <- metadata |> filter(time_point == "week_18")
+
+# Pull the RAW gene counts for exactly those samples. Subsetting by name
+# guarantees the count columns line up with the sample table rows.
+cts <- d$genes[, meta18$sample_id]
+
+# Check the question: do the first five columns match the first five ids?
+stopifnot(identical(colnames(cts)[1:5], meta18$sample_id[1:5]))
+
+# Keep genes with a count of at least 10 in at least a quarter of the samples
+keep <- rowSums(cts >= 10) >= ncol(cts) / 4
+cts <- cts[keep, ]
+cat("Samples:", ncol(cts), "| Genes tested:", nrow(cts), "\n")
+print(table(meta18$community))
+
+# DESeq2 on the raw counts. The grouping comes from the SPECIES table
+# (via data/my_sample_groups.csv); the table being tested is the GENE table.
+dds <- DESeqDataSetFromMatrix(cts, colData = meta18, design = ~ community)
+dds <- DESeq(dds)
+
+# Contrast: anaerobe first, lactobacillus second, so a POSITIVE
+# log2FoldChange means higher in anaerobe-dominant samples.
+res <- results(dds, contrast = c("community", "anaerobe", "lactobacillus"))
+
+# Attach gene symbols and names, and save for tomorrow's notebook
+gene_res <- as.data.frame(res) |>
+  rownames_to_column("feature") |>
+  left_join(d$gene_info, by = c("feature" = "ensembl_gene_id")) |>
+  relocate(symbol, gene_name, .after = padj)
+
+write_csv(gene_res, here("data", "genes_by_community.csv"))
+```
+
 ### Step 2: a short report
 
 Suggested request: *Write a summary of the results: how many genes have
@@ -88,6 +127,24 @@ more than two-fold, and how many go each way. Then list the top 20 genes by
 - What do the top 20 genes have in common?
   - *Your answer:*
 
+```{r ex1-step2-summary}
+# --- Exercise 1, Step 2: a short report ------------------------------------
+
+# The numbers the questions ask about. abs(log2FoldChange) > 1 means
+# "more than two-fold" (2^1 = 2).
+gene_res |> summarise(
+  p_lt_05       = sum(pvalue < 0.05, na.rm = TRUE),
+  padj_lt_05    = sum(padj < 0.05, na.rm = TRUE),
+  sig_2fold     = sum(padj < 0.05 & abs(log2FoldChange) > 1, na.rm = TRUE),
+  up_anaerobe   = sum(padj < 0.05 & log2FoldChange > 1, na.rm = TRUE),
+  up_lactobac   = sum(padj < 0.05 & log2FoldChange < -1, na.rm = TRUE)
+)
+
+# Top 20 genes by adjusted p-value
+gene_res |> arrange(padj) |> head(20) |>
+  select(symbol, gene_name, baseMean, log2FoldChange, padj)
+```
+
 ### Step 3: one result, four plots
 
 From here on, write your own requests. Volcano plot, MA plot, raw p-value
@@ -99,12 +156,83 @@ community.
 - Does every boxplot agree with the sign of its fold change?
   - *Your answer:*
 
+```{r ex1-step3-four-plots, fig.height = 8}
+# --- Exercise 1, Step 3: one result, four plots ----------------------------
+
+# 1. Volcano plot: effect size on x, evidence on y
+p_volcano <- ggplot(gene_res, aes(log2FoldChange, -log10(pvalue))) +
+  geom_point(aes(colour = padj < 0.05), size = 0.5, alpha = 0.5) +
+  scale_colour_manual(values = c(`FALSE` = "grey70", `TRUE` = "firebrick")) +
+  geom_hline(yintercept = -log10(0.05), linetype = "dashed") +
+  labs(title = "Genes: anaerobe vs lactobacillus (week 18)",
+       x = "log2 fold change (positive = higher in anaerobe)",
+       y = "-log10 raw p-value", colour = "padj < 0.05") +
+  theme_minimal()
+p_volcano
+
+# 2. MA plot (built into DESeq2): abundance on x, fold change on y
+plotMA(res, alpha = 0.05, main = "MA plot: genes vs community")
+
+# 3. Raw p-value histogram. If nothing were different, p-values would be
+# flat; the dashed line marks that flat expectation.
+n_genes <- sum(!is.na(gene_res$pvalue))
+ggplot(gene_res, aes(pvalue)) +
+  geom_histogram(bins = 50, fill = "grey40", colour = "white") +
+  geom_hline(yintercept = n_genes / 50, linetype = "dashed", colour = "blue") +
+  labs(title = "Raw p-values (dashed = what a pure null would look like)",
+       x = "raw p-value", y = "number of genes") +
+  theme_minimal()
+
+# 4. Boxplots of the top six genes by padj (normalised counts, log scale)
+top6 <- gene_res |> arrange(padj) |> head(6) |> pull(feature)
+top6_long <- counts(dds, normalized = TRUE)[top6, ] |> as.data.frame() |>
+  rownames_to_column("feature") |>
+  pivot_longer(-feature, names_to = "sample_id", values_to = "count") |>
+  left_join(meta18, by = "sample_id") |>
+  left_join(select(gene_res, feature, symbol), by = "feature")
+
+ggplot(top6_long, aes(community, log2(count + 1), fill = community)) +
+  geom_boxplot(outlier.size = 0.5) +
+  facet_wrap(~ symbol, scales = "free_y") +
+  labs(title = "Top six genes by padj",
+       y = "log2 normalised count + 1") +
+  theme(legend.position = "bottom")
+```
+
 ### Step 4: cutoffs are choices
 
 Genes passing at `padj` 0.01, 0.05, 0.1 crossed with fold change 0, 1.5, 2, 4.
 Then the test with a looser (10%) and a stricter (50%) gene filter.
 
 *The cutoffs I would report, and why:*
+
+```{r ex1-step4-cutoffs}
+# --- Exercise 1, Step 4: cutoffs are choices -------------------------------
+
+# How many genes pass each padj cutoff crossed with each fold-change cutoff?
+crossing(padj_cut = c(0.01, 0.05, 0.1), lfc_cut = c(0, log2(1.5), 1, 2)) |>
+  rowwise() |>
+  mutate(n = sum(gene_res$padj < padj_cut &
+                   abs(gene_res$log2FoldChange) > lfc_cut, na.rm = TRUE)) |>
+  mutate(lfc_cut = signif(lfc_cut, 2)) |>
+  select(padj_cut, lfc_cut, n) |>
+  pivot_wider(names_from = lfc_cut, values_from = n,
+              names_prefix = "lfc_", values_fn = sum)
+
+# The same test with a looser (10%) and stricter (50%) gene filter,
+# compared with the 25% filter used above
+test_at_filter <- function(frac) {
+  cts_all <- d$genes[, meta18$sample_id]
+  keep <- rowSums(cts_all >= 10) >= ncol(cts_all) * frac
+  dd <- DESeqDataSetFromMatrix(cts_all[keep, ], colData = meta18,
+                               design = ~ community)
+  dd <- DESeq(dd)
+  r <- results(dd, contrast = c("community", "anaerobe", "lactobacillus"))
+  data.frame(filter = frac, genes_tested = sum(keep),
+             padj_lt_05 = sum(r$padj < 0.05, na.rm = TRUE))
+}
+map_dfr(c(0.1, 0.25, 0.5), test_at_filter)
+```
 
 ### Step 5: argue with it
 
@@ -116,10 +244,79 @@ Ask Pi to rerun on counts per million, then whether you should have used all
 - What did Pi say about using all 471 samples?
   - *Your answer:*
 
+```{r ex1-step5-cpm}
+# --- Exercise 1, Step 5: argue with it -------------------------------------
+
+# What happens if we feed DESeq2 counts per million (CPM) instead of raw
+# counts? DESeq2 expects raw counts -- it does its own normalisation -- so
+# feeding it CPM double-normalises and breaks the test. We have to round the
+# CPM values because DESeq2 refuses non-integer counts: itself a warning sign.
+lib_size <- colSums(cts)
+cpm <- sweep(cts, 2, lib_size, `/`) * 1e6
+
+dds_cpm <- DESeqDataSetFromMatrix(round(cpm), colData = meta18,
+                                  design = ~ community)
+dds_cpm <- DESeq(dds_cpm)
+res_cpm <- results(dds_cpm, contrast = c("community", "anaerobe", "lactobacillus"))
+
+# Raw counts vs CPM, side by side
+data.frame(
+  raw_counts = c(genes_tested = sum(!is.na(res$pvalue)),
+                 padj_lt_05   = sum(res$padj < 0.05, na.rm = TRUE),
+                 median_lfc   = median(res$log2FoldChange, na.rm = TRUE)),
+  cpm        = c(sum(!is.na(res_cpm$pvalue)),
+                 sum(res_cpm$padj < 0.05, na.rm = TRUE),
+                 median(res_cpm$log2FoldChange, na.rm = TRUE))
+)
+```
+
+On the "should we have used all 471 samples?" question: no. The design is
+`~ community` at one visit; pooling visits would compare week-18 samples with
+week-24 and week-34 samples, so any group difference would partly be a visit
+effect, and the samples are not independent (three visits per person). See
+Exercise 2 Part 3 for what happens if you do it anyway.
+
 ### Step 6: polish the volcano plot
 
 Top ten genes labelled, your own colours, direction in words under the x axis,
 dashed cutoff lines, saved as a PNG.
+
+```{r ex1-step6-volcano}
+# --- Exercise 1, Step 6: polish the volcano plot ---------------------------
+
+# Colour genes by direction, label the top ten by padj, draw dashed cutoff
+# lines at padj 0.05 and two-fold, and put the direction in words on the axis.
+top10 <- gene_res |> arrange(padj) |> head(10)
+
+vol <- gene_res |>
+  mutate(direction = case_when(
+    is.na(padj)                             ~ NA_character_,
+    padj < 0.05 & log2FoldChange > 1        ~ "higher in anaerobe",
+    padj < 0.05 & log2FoldChange < -1       ~ "higher in Lactobacillus",
+    .default = "not significant"
+  )) |>
+  ggplot(aes(log2FoldChange, -log10(pvalue))) +
+  geom_point(aes(colour = direction), size = 0.4, alpha = 0.5) +
+  scale_colour_manual(
+    values = c("higher in anaerobe" = "#E15759",
+               "higher in Lactobacillus" = "#4E79A7",
+               "not significant" = "grey80"),
+    na.translate = FALSE
+  ) +
+  geom_hline(yintercept = -log10(0.05), linetype = "dashed") +
+  geom_vline(xintercept = c(-1, 1), linetype = "dashed") +
+  geom_label_repel(data = top10, aes(label = symbol),
+                   size = 2.8, max.overlaps = 25, segment.size = 0.2) +
+  labs(title = "Genes: anaerobe vs lactobacillus-dominant (week 18)",
+       x = "\u2190 more in Lactobacillus | log2 fold change | more in anaerobe \u2192",
+       y = "-log10(p-value)", colour = NULL) +
+  theme_minimal()
+
+vol
+
+ggsave(here("plots", "volcano_genes_community.png"), vol,
+       width = 7, height = 5, dpi = 300)
+```
 
 # Exercise 2: The same test, on the species table
 
@@ -153,6 +350,34 @@ significant species with their fold changes.*
 - Species tested (53) and significant (19)? Do the names look like what you would expect?
   - *Your answer:*
 
+```{r ex2-step1-species-vs-outcome}
+# --- Exercise 2, Step 1: the default run -----------------------------------
+
+# We CANNOT test the species table against `community`, because `community`
+# was built from the species table itself. We test against `outcome`, which
+# comes from the study design, not from any count table.
+
+# Week 18 samples (already filtered in Exercise 1)
+sp <- d$species[, meta18$sample_id]
+keep_sp <- rowSums(sp > 0) >= 0.1 * ncol(sp)   # present in at least 10%
+sp <- sp[keep_sp, ]
+cat("Species tested:", nrow(sp), "\n")
+
+dds_sp <- DESeqDataSetFromMatrix(sp, colData = meta18, design = ~ outcome)
+dds_sp <- DESeq(dds_sp)
+
+# Contrast preterm against term: POSITIVE log2FoldChange = higher in preterm
+res_sp <- results(dds_sp, contrast = c("outcome", "preterm", "term"))
+
+sp_res <- as.data.frame(res_sp) |>
+  rownames_to_column("feature") |>
+  left_join(d$taxonomy, by = c("feature" = "taxon"))
+
+# The significant species, with their fold changes
+sp_res |> filter(padj < 0.05) |> arrange(padj) |>
+  select(feature, Genus, Family, baseMean, log2FoldChange, padj)
+```
+
 ### Step 2: look behind it
 
 Which species have no zero in any sample? Size factor against *L. iners* share,
@@ -160,6 +385,45 @@ and against library size, both on log scales.
 
 - What are the size factors measuring?
   - *Your answer:*
+
+```{r ex2-step2-size-factors, fig.height = 4}
+# --- Exercise 2, Step 2: look behind it ------------------------------------
+
+# Species with no zero in any week-18 sample. DESeq2's default size factors
+# are built from genes/species like these: present everywhere, so any shift
+# in them is assumed to reflect sequencing depth, not biology.
+no_zeros <- rownames(sp)[rowSums(sp == 0) == 0]
+cat("Species with no zero in any sample:", length(no_zeros), "\n")
+print(no_zeros)
+
+# What are the size factors tracking? Compare them with the L. iners share
+# of each library, and with library size, both on log scales.
+sp_full <- d$species[, meta18$sample_id]
+lib <- colSums(sp_full)
+sf <- data.frame(
+  sample_id   = meta18$sample_id,
+  size_factor = sizeFactors(dds_sp),
+  iners_share = as.numeric(sp_full["lactobacillus_iners", ] / lib),
+  lib_size    = as.numeric(lib)
+)
+
+p_iners <- ggplot(filter(sf, iners_share > 0),
+                  aes(iners_share, size_factor)) +
+  geom_point(size = 0.6) +
+  scale_x_log10() + scale_y_log10() +
+  labs(title = "Size factor vs L. iners share",
+       x = "L. iners share (log scale)", y = "size factor (log scale)") +
+  theme_minimal()
+
+p_lib <- ggplot(sf, aes(lib_size, size_factor)) +
+  geom_point(size = 0.6) +
+  scale_x_log10() + scale_y_log10() +
+  labs(title = "Size factor vs library size",
+       x = "library size (log scale)", y = NULL) +
+  theme_minimal()
+
+p_iners + p_lib
+```
 
 ### Step 3: alternatives side by side
 
@@ -169,6 +433,35 @@ table. Save the poscounts version to `data/species_by_outcome.csv` with columns
 `Genus` and `Family`.
 
 *Why the first list, which looked right, was not:*
+
+```{r ex2-step3-poscounts}
+# --- Exercise 2, Step 3: alternatives side by side -------------------------
+
+# Rerun with "poscounts" size factors, which can cope when a species is zero
+# in most samples (the default size factors cannot).
+dds_sp_pos <- DESeqDataSetFromMatrix(sp, colData = meta18, design = ~ outcome)
+dds_sp_pos <- estimateSizeFactors(dds_sp_pos, type = "poscounts")
+dds_sp_pos <- DESeq(dds_sp_pos)
+res_sp_pos <- results(dds_sp_pos, contrast = c("outcome", "preterm", "term"))
+
+sp_pos <- as.data.frame(res_sp_pos) |>
+  rownames_to_column("feature") |>
+  left_join(d$taxonomy, by = c("feature" = "taxon"))
+
+# The two runs side by side. Genes with NA padj in the default run but a
+# real padj here are exactly the ones the default size factors got wrong.
+full_join(
+  select(sp_res, feature, Genus, lfc_def = log2FoldChange, padj_def = padj),
+  select(sp_pos, feature, lfc_pos = log2FoldChange, padj_pos = padj),
+  by = "feature"
+) |>
+  mutate(across(starts_with("padj"), ~ round(.x, 4))) |>
+  arrange(padj_pos) |>
+  select(feature, Genus, lfc_def, padj_def, lfc_pos, padj_pos)
+
+# The poscounts version is what tomorrow's notebook reads
+write_csv(sp_pos, here("data", "species_by_outcome.csv"))
+```
 
 ### Step 4: many views of a null result
 
@@ -180,6 +473,57 @@ as presence in each group, and across all three visits.
 - Which view is most honest about how weak the signal is?
   - *Your answer:*
 
+```{r ex2-step4-views, fig.height = 7}
+# --- Exercise 2, Step 4: many views of a null result -----------------------
+
+# Top ten species by padj (poscounts run), and how many lean preterm
+top10sp <- sp_pos |> arrange(padj) |> head(10)
+top10sp |> select(feature, Genus, baseMean, log2FoldChange, padj)
+cat("Top ten leaning preterm (positive lfc):",
+    sum(top10sp$log2FoldChange > 0, na.rm = TRUE), "of", nrow(top10sp), "\n")
+
+# The three most significant species, four ways of looking
+top3 <- top10sp |> head(3) |> pull(feature)
+
+# View 1: log-scale boxplots by outcome (week 18)
+long3 <- counts(dds_sp_pos, normalized = TRUE)[top3, ] |> as.data.frame() |>
+  rownames_to_column("feature") |>
+  pivot_longer(-feature, names_to = "sample_id", values_to = "count") |>
+  left_join(meta18, by = "sample_id")
+
+v1 <- ggplot(long3, aes(outcome, log2(count + 1), fill = outcome)) +
+  geom_boxplot(outlier.size = 0.5) +
+  facet_wrap(~ feature) +
+  labs(title = "Normalised counts by outcome (week 18)", y = "log2 count + 1") +
+  theme(legend.position = "bottom")
+
+# View 2: presence (any count at all) in each group
+v2 <- long3 |>
+  mutate(present = count > 0) |>
+  group_by(feature, outcome) |>
+  summarise(present = mean(present), .groups = "drop") |>
+  ggplot(aes(feature, present, fill = outcome)) +
+  geom_col(position = "dodge") +
+  coord_flip() +
+  labs(title = "Fraction of samples where the species is present",
+       x = NULL, y = "fraction present") +
+  theme(legend.position = "bottom")
+
+# View 3: the same species across all three visits (all 471 samples)
+all_visits <- d$species[top3, ] |> as.data.frame() |>
+  rownames_to_column("feature") |>
+  pivot_longer(-feature, names_to = "sample_id", values_to = "count") |>
+  left_join(d$metadata, by = "sample_id")
+
+v3 <- ggplot(all_visits, aes(time_point, log2(count + 1), fill = outcome)) +
+  geom_boxplot(outlier.size = 0.5) +
+  facet_wrap(~ feature) +
+  labs(title = "All three visits", x = NULL, y = "log2 count + 1") +
+  theme(legend.position = "bottom")
+
+v1 / v2 / v3
+```
+
 ### Step 5: the gene table against outcome
 
 The `~ outcome` test on genes, saved to `data/genes_by_outcome.csv`. Then one
@@ -190,6 +534,75 @@ table comparing all three tests, and the two gene volcano plots side by side.
 
 *What the comparison tells me about where the outcome signal lives:*
 
+```{r ex2-step5-genes-vs-outcome}
+# --- Exercise 2, Step 5: the gene table against outcome --------------------
+
+# Same week-18 samples and gene filter as Exercise 1, but the test is now
+# ~ outcome. The grouping (outcome) comes from the study design; the tested
+# table is the gene table, so this is a fair pairing.
+dds_g_out <- DESeqDataSetFromMatrix(cts, colData = meta18, design = ~ outcome)
+dds_g_out <- DESeq(dds_g_out)
+res_g_out <- results(dds_g_out, contrast = c("outcome", "preterm", "term"))
+
+gene_out <- as.data.frame(res_g_out) |>
+  rownames_to_column("feature") |>
+  left_join(d$gene_info, by = c("feature" = "ensembl_gene_id")) |>
+  relocate(symbol, gene_name, .after = padj)
+
+write_csv(gene_out, here("data", "genes_by_outcome.csv"))
+
+# Quick counts (positive lfc = higher in preterm)
+gene_out |> summarise(
+  padj_lt_05  = sum(padj < 0.05, na.rm = TRUE),
+  sig_2fold   = sum(padj < 0.05 & abs(log2FoldChange) > 1, na.rm = TRUE),
+  up_preterm  = sum(padj < 0.05 & log2FoldChange > 1, na.rm = TRUE),
+  up_term     = sum(padj < 0.05 & log2FoldChange < -1, na.rm = TRUE)
+)
+
+# All three tests of this notebook, side by side
+test_summary <- function(df, label) {
+  data.frame(
+    test        = label,
+    tested      = sum(!is.na(df$pvalue)),
+    sig_padj_05 = sum(df$padj < 0.05, na.rm = TRUE),
+    sig_2fold   = sum(df$padj < 0.05 & abs(df$log2FoldChange) > 1, na.rm = TRUE),
+    up_group1   = sum(df$padj < 0.05 & df$log2FoldChange > 1, na.rm = TRUE),
+    up_group2   = sum(df$padj < 0.05 & df$log2FoldChange < -1, na.rm = TRUE)
+  )
+}
+bind_rows(
+  test_summary(gene_res, "genes ~ community (week 18)"),
+  test_summary(gene_out, "genes ~ outcome (week 18)"),
+  test_summary(sp_pos,   "species ~ outcome, poscounts (week 18)")
+)
+
+# The two gene volcano plots side by side
+vplot <- function(df, title) {
+  df |>
+    mutate(direction = case_when(
+      is.na(padj)                       ~ NA_character_,
+      padj < 0.05 & log2FoldChange > 1  ~ "higher in group 1",
+      padj < 0.05 & log2FoldChange < -1 ~ "higher in group 2",
+      .default = "not significant"
+    )) |>
+    ggplot(aes(log2FoldChange, -log10(pvalue))) +
+    geom_point(aes(colour = direction), size = 0.4, alpha = 0.5) +
+    scale_colour_manual(values = c("higher in group 1" = "#E15759",
+                                   "higher in group 2" = "#4E79A7",
+                                   "not significant" = "grey80"),
+                        na.translate = FALSE) +
+    geom_hline(yintercept = -log10(0.05), linetype = "dashed") +
+    geom_vline(xintercept = c(-1, 1), linetype = "dashed") +
+    labs(title = title, x = "log2 fold change", y = "-log10(p-value)",
+         colour = NULL) +
+    theme_minimal()
+}
+
+vplot(gene_res, "Genes ~ community\n(red = higher in anaerobe)") +
+  vplot(gene_out, "Genes ~ outcome\n(red = higher in preterm)") +
+  plot_layout(guides = "collect")
+```
+
 ### Step 6: argue with it
 
 Is DESeq2 appropriate for microbiome counts? Then the opposite case. Then the
@@ -199,6 +612,39 @@ gene test grouped by Nugent score of 7 or more.
   - *Your answer:*
 - Did Pi tell you it dropped samples for the Nugent grouping, and how many it kept?
   - *Your answer:*
+
+```{r ex2-step6-nugent}
+# --- Exercise 2, Step 6: argue with it -------------------------------------
+
+# A grouping that is NOT the outcome: Nugent score of 7 or more (the range
+# where bacterial vaginosis is diagnosed). Nugent is missing for some week-18
+# samples, so those samples are dropped -- the counts below say how many.
+meta18_nug <- meta18 |>
+  mutate(bv = nugent >= 7) |>
+  filter(!is.na(bv))
+cat("Samples kept:", nrow(meta18_nug),
+    "| dropped for missing Nugent:", nrow(meta18) - nrow(meta18_nug), "\n")
+print(table(meta18_nug$bv))
+
+cts_nug <- d$genes[, meta18_nug$sample_id]
+keep_nug <- rowSums(cts_nug >= 10) >= ncol(cts_nug) / 4
+
+dds_nug <- DESeqDataSetFromMatrix(cts_nug[keep_nug, ], colData = meta18_nug,
+                                  design = ~ bv)
+dds_nug <- DESeq(dds_nug)
+res_nug <- results(dds_nug, contrast = c("bv", "TRUE", "FALSE"))
+
+nug_res <- as.data.frame(res_nug) |>
+  rownames_to_column("feature") |>
+  left_join(d$gene_info, by = c("feature" = "ensembl_gene_id"))
+
+nug_res |> summarise(
+  tested     = sum(!is.na(pvalue)),
+  padj_lt_05 = sum(padj < 0.05, na.rm = TRUE),
+  up_bv      = sum(padj < 0.05 & log2FoldChange > 1, na.rm = TRUE),
+  up_nonbv   = sum(padj < 0.05 & log2FoldChange < -1, na.rm = TRUE)
+)
+```
 
 ## Part 3 — Reach (optional)
 

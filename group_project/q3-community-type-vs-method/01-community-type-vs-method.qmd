@@ -1,0 +1,398 @@
+---
+title: "Question 3 — Group people by community type, then test their genes: does community type explain more than the method does?"
+subtitle: "Group B contraception dataset · clustering + DESeq2 + rank-based checks (revised after critique)"
+format:
+  html:
+    fig-dpi: 300
+execute:
+  warning: false
+  message: false
+---
+
+**The question:** group people by the *type* of vaginal bacterial community
+they carry, test whether host gene expression differs between those types, and
+then ask the head-to-head question: **does community type explain more gene
+expression than the contraceptive method does?**
+
+## The concepts, plainly
+
+**Community type.** Question 1 looked at communities as a continuum. Here we
+group people whose communities are similar into discrete types — the
+microbiome literature's *community state types*. A clinician would summarise a
+smear the same way: "*Lactobacillus*-dominated" vs "mixed".
+
+**Clustering.** We cluster on the same Bray–Curtis distances as Question 1
+using **PAM** (find k "typical" samples, assign everyone to the nearest), and
+score candidate k values with the **silhouette** (a measure of how cleanly
+samples fall into their group).
+
+**The workflow rule.** The type is derived from the **microbe** table and
+tested on the **gene** table. Deriving a grouping from one table and testing
+that same table would be circular.
+
+**Why "which explains more" is hard.** Counting significant genes is the
+obvious measure and the wrong one: gene counts depend on group sizes, on mean
+expression, and on the test's power, so a variable with more groups or higher
+expression looks stronger regardless of biology. This revision therefore
+compares the two groupings on **four** measures, including two that do not
+depend on a p-value threshold.
+
+## Setup
+
+```{r setup, message=FALSE}
+library(tidyverse)
+library(here)
+library(microViz)
+library(phyloseq)
+library(cluster)
+library(DESeq2)
+library(vegan)   # adonis2, betadisper
+library(patchwork)
+library(ggrepel)
+
+source(here("R/count_tables.R"))
+dir.create("figures", showWarnings = FALSE); dir.create("tables", showWarnings = FALSE)
+
+d <- read_counts("group_b"); meta <- d$metadata; anno <- d$gene_info
+ps <- as_counts(dataset = "group_b", table = "microbiome") |>
+  tax_filter(tax_level = "species", min_prevalence = 0.1, verbose = FALSE)
+dist_mbx <- ps |> tax_transform("identity") |> dist_calc("bray") |> dist_get()
+
+meta$rnaseq_batch <- factor(meta$rnaseq_batch)
+meta$ring <- factor(ifelse(meta$arm == "ring", "ring", "systemic"),
+                    levels = c("systemic", "ring"))
+fmt_p <- \(p) ifelse(p < 0.001, "<0.001", sprintf("%.3f", p))
+```
+
+## Step 1 — Define the community types
+
+```{r choose-k}
+set.seed(1)
+sil <- sapply(2:4, \(k) pam(dist_mbx, k = k)$silinfo$avg.width)
+tab1 <- tibble(`Groups (k)` = 2:4, `Average silhouette` = round(sil, 3))
+write_csv(tab1, "tables/q3_table1_silhouette.csv")
+knitr::kable(tab1, caption = "**Table 1.** Silhouette by number of types. Rules of thumb: below 0.25 means no real structure, 0.26 to 0.50 weak or possibly artificial, above 0.50 reasonable.")
+```
+
+**Be honest about this table:** the best score is k = 3 (0.34), and **all
+values are in the "weak" band**. k = 2 is not the data's first choice; it is
+chosen deliberately, because a two-level type can be compared like-for-like
+against the two-level method grouping. That is a defensible design choice but
+it is a choice, and the weak silhouette is a real limitation — the community
+types here are less crisp than the textbook CSTs.
+
+```{r define-types}
+pm <- pam(dist_mbx, k = 2)
+meta$ctype <- factor(pm$clustering, labels = c("diverse", "crispatus"))
+
+gm  <- t(as(otu_table(ps), "matrix")); rel <- sweep(gm, 1, rowSums(gm), "/")
+lac_total <- rowSums(rel[, grepl("lactobacillus", colnames(rel))])
+tab2 <- tibble(
+  Type = c("crispatus (n = 26)", "mixed/other (n = 67)"),
+  `L. crispatus %` = round(100 * as.numeric(tapply(rel[, "lactobacillus_crispatus"], meta$ctype, mean))[c(2, 1)], 1),
+  `L. iners %`     = round(100 * as.numeric(tapply(rel[, "lactobacillus_iners"], meta$ctype, mean))[c(2, 1)], 1),
+  `Gardnerella %`  = round(100 * as.numeric(tapply(rel[, "gardnerella_swidsinskii_leopoldii"], meta$ctype, mean))[c(2, 1)], 1),
+  `>50% Lactobacillus` = c(sum(lac_total[meta$ctype == "crispatus"] > 0.5), sum(lac_total[meta$ctype == "diverse"] > 0.5)),
+  `BV-positive` = c(table(meta$ctype, meta$bv)["crispatus", "positive"], table(meta$ctype, meta$bv)["diverse", "positive"])
+)
+write_csv(tab2, "tables/q3_table2_types.csv")
+knitr::kable(tab2, caption = "**Table 2.** What the two types contain (mean relative abundance; counts of members).")
+
+tab_arm <- as_tibble(table(type = meta$ctype, method = meta$ring))
+write_csv(tab_arm, "tables/q3_table3_type_by_arm.csv")
+knitr::kable(tab_arm, caption = "**Table 3.** Community type vs method group — the two groupings are not the same thing.")
+```
+
+**Correcting the labels from the first version:** the second type is *not*
+"diverse and BV-positive" — 38 of its 67 members are BV-positive (57%), 26 are
+BV-negative, and **22 of the 67 are still more than half *Lactobacillus*** (21
+of them *L. iners*-dominated). It is better described as **"mixed/other"**.
+Calling it "diverse" invited the reader to assume it meant "BV-like", which the
+numbers do not support.
+
+Ring users are no more likely to be crispatus-type (`r tab_arm$n[tab_arm$type=="crispatus" & tab_arm$method=="ring"]`/26)
+than systemic users, so the comparison is not confounded by arm.
+
+## Step 2 — Genes by community type
+
+```{r deseq-ctype}
+dds_c <- DESeqDataSetFromMatrix(d$genes, meta, design = ~ rnaseq_batch + ctype)
+dds_c <- DESeq(dds_c, quiet = TRUE)
+res_c <- results(dds_c, name = "ctype_crispatus_vs_diverse", alpha = 0.05)
+```
+
+```{r tab-ctype}
+de <- as.data.frame(res_c) |> rownames_to_column("ensembl_gene_id") |> filter(!is.na(padj)) |>
+  left_join(anno, by = "ensembl_gene_id")
+n_c <- sum(de$padj < 0.05)
+tab4 <- tibble(Result = c("Genes tested", "FDR < 0.05", "  higher in crispatus", "  higher in mixed/other"),
+  Count = c(nrow(de), n_c, sum(de$padj < 0.05 & de$log2FoldChange > 0),
+            sum(de$padj < 0.05 & de$log2FoldChange < 0)))
+write_csv(tab4, "tables/q3_table4_de_type.csv")
+knitr::kable(tab4, caption = "**Table 4.** Differential expression by community type, design `~ batch + type`.")
+```
+
+`r n_c` genes at FDR < 5%. The temptation is to compare that with the method's
+165 and conclude "type explains three times more". **That comparison is not
+valid** — the next two sections show why.
+
+## Figure 1 — The two maps
+
+```{r fig-pca, fig.width=9, fig.height=4.4, fig.cap="**Figure 1.** PCA of variance-stabilised expression. **A:** by community type. **B:** by method group (ring vs systemic). Dashed ellipses are 95% ellipses; they overlap heavily in both panels."}
+vsd <- vst(dds_c, blind = FALSE)
+pd <- plotPCA(vsd, intgroup = c("ctype", "ring"), returnData = TRUE)
+pv <- round(100 * attr(pd, "percentVar"))
+ax <- labs(x = sprintf("PC1 (%.0f%%)", pv[1]), y = sprintf("PC2 (%.0f%%)", pv[2]))
+th <- theme_bw(11) + theme(legend.position = "bottom", panel.grid.minor = element_blank())
+pA <- ggplot(pd, aes(PC1, PC2, colour = ctype, fill = ctype)) +
+  stat_ellipse(geom = "polygon", level = 0.95, alpha = 0.10, linetype = 2, linewidth = 0.4) +
+  geom_point(size = 2, alpha = 0.85) +
+  scale_colour_brewer(palette = "Dark2") + scale_fill_brewer(palette = "Dark2") +
+  labs(title = "A. By community type") + ax + th
+pB <- ggplot(pd, aes(PC1, PC2, colour = ring, fill = ring)) +
+  stat_ellipse(geom = "polygon", level = 0.95, alpha = 0.10, linetype = 2, linewidth = 0.4) +
+  geom_point(size = 2, alpha = 0.85) +
+  scale_colour_manual(values = c(systemic = "#56B4E9", ring = "#D55E00")) +
+  scale_fill_manual(values = c(systemic = "#56B4E9", ring = "#D55E00")) +
+  labs(title = "B. By method group") + ax + th
+fig1 <- pA | pB
+fig1
+ggsave("figures/q3_fig1_pca.png", fig1, width = 9, height = 4.4, dpi = 300)
+```
+
+Honest reading: **both** panels overlap heavily. Unlike the first version of
+this notebook, I am not going to claim the two groupings separate in
+"different directions" — at this scale neither separates cleanly, which is why
+the quantitative comparison below matters.
+
+## Figure 2 — The community-type genes
+
+```{r fig-volcano, fig.width=8, fig.height=5, fig.cap="**Figure 2.** Volcano plot for community type (crispatus vs mixed/other). Red = FDR < 0.05."}
+vdf <- de |> mutate(sig = padj < 0.05, label = ifelse(rank(padj) <= 10, symbol, NA))
+fig2 <- ggplot(vdf, aes(log2FoldChange, -log10(padj))) +
+  geom_point(aes(colour = sig), size = 1, alpha = 0.5) +
+  scale_colour_manual(values = c("grey70", "firebrick"), guide = "none") +
+  geom_vline(xintercept = 0, linetype = 2, colour = "grey40") +
+  geom_hline(yintercept = -log10(0.05), linetype = 2, colour = "grey40") +
+  geom_text_repel(aes(label = label), size = 3, max.overlaps = 20) +
+  labs(title = "Community type", x = "log2 fold change (positive = higher in crispatus type)",
+       y = "-log10 FDR") + theme_bw(11) + theme(panel.grid.minor = element_blank())
+fig2
+ggsave("figures/q3_fig2_volcano.png", fig2, width = 8, height = 5, dpi = 300)
+```
+
+## Step 3 — The head-to-head, measured four ways
+
+### A. Gene counts with the right coefficient (this is where the first version was wrong)
+
+```{r adjusted}
+fit <- function(f) DESeq(DESeqDataSetFromMatrix(d$genes, meta, design = f), quiet = TRUE)
+cf  <- function(dd, pattern) grep(pattern, resultsNames(dd), value = TRUE)[1]
+
+d_cb <- fit(~ rnaseq_batch + ctype + bv);  type_after_bv  <- results(d_cb, name = cf(d_cb, "ctype"),  alpha = 0.05)
+bv_after_type_cb <- results(d_cb, name = cf(d_cb, "bv"), alpha = 0.05)
+d_cr <- fit(~ rnaseq_batch + ctype + ring); type_after_ring <- results(d_cr, name = cf(d_cr, "ctype"), alpha = 0.05)
+ring_after_type <- results(d_cr, name = cf(d_cr, "ring"), alpha = 0.05)
+d_r  <- fit(~ rnaseq_batch + ring);        ring_alone <- results(d_r, name = cf(d_r, "ring"), alpha = 0.05)
+```
+
+```{r tab-models}
+tab5 <- tibble(
+  Model = c("type alone", "type, adjusting for method", "type, adjusting for BV",
+            "method alone", "method, adjusting for type", "BV, adjusting for type"),
+  `Genes at FDR<0.05` = c(n_c,
+    sum(type_after_ring$padj < 0.05, na.rm = TRUE),
+    sum(type_after_bv$padj < 0.05, na.rm = TRUE),
+    sum(ring_alone$padj < 0.05, na.rm = TRUE),
+    sum(ring_after_type$padj < 0.05, na.rm = TRUE),
+    sum(bv_after_type_cb$padj < 0.05, na.rm = TRUE)))
+write_csv(tab5, "tables/q3_table5_models.csv")
+n_type_adj_ring <- tab5[[2]][2]; n_type_adj_bv <- tab5[[2]][3]
+knitr::kable(tab5, caption = "**Table 5.** Each term judged explicitly via `results(name = ...)`. The first version of this notebook used the *default* `results()` call on multi-term models, which silently returns the **last** term — so its \"adding BV collapses the type signal to 20 genes\" was actually measuring BV, not type.")
+```
+
+**The correction:** `results()` on a model with several terms returns the *last*
+coefficient by default. The first version reported 20 genes for "type adjusted
+for BV" when 20 was BV's own effect; the type effect is
+`r n_type_adj_bv` genes. Likewise "type adjusted for method" was
+152 — that was the ring's effect; the type effect is
+`r n_type_adj_ring`.
+
+### B. Do these gene lists survive a different test?
+
+DESeq2 models counts with a negative-binomial distribution. A rank-based test
+makes far weaker assumptions, so agreement between them is a good robustness
+signal. We test within each sequencing batch and combine the evidence, and
+compare against the DESeq2 lists:
+
+```{r rank-test}
+resb <- t(apply(assay(vsd), 1, \(x) x - ave(x, meta$rnaseq_batch)))
+strat_test <- function(lab) {
+  z <- sapply(levels(meta$rnaseq_batch), \(b) { s <- meta$rnaseq_batch == b
+    p <- apply(resb[, s, drop = FALSE], 1, \(x) suppressWarnings(wilcox.test(x[lab[s]], x[!lab[s]])$p.value))
+    qnorm(pmax(p, 1e-300) / 2, lower.tail = FALSE) })
+  chr <- rowSums(z) / sqrt(ncol(z)); 2 * pnorm(-abs(chr))
+}
+pt_c <- strat_test(meta$ctype == "crispatus")
+pt_r <- strat_test(meta$ring == "ring")
+ic <- which(res_c$padj < 0.05); ir <- which(ring_alone$padj < 0.05)
+tab6 <- tibble(
+  Measure = c("DESeq2 hits (FDR<0.05)", "Rank test hits (FDR<0.05)",
+              "DESeq2 hits that the rank test confirms"),
+  `Community type` = c(length(ic), sum(p.adjust(pt_c, "BH") < 0.05),
+                       sum(p.adjust(pt_c, "BH")[ic] < 0.05)),
+  `Method (ring vs systemic)` = c(length(ir), sum(p.adjust(pt_r, "BH") < 0.05),
+                                  sum(p.adjust(pt_r, "BH")[ir] < 0.05)))
+write_csv(tab6, "tables/q3_table6_rank_replication.csv")
+knitr::kable(tab6, caption = "**Table 6.** Do the gene lists survive an independent, rank-based test? The method's list largely does; the community-type list does not.")
+```
+
+This is the decisive table. **`r sum(p.adjust(pt_c, "BH")[ic] < 0.05)` of the
+`r length(ic)` community-type hits** are reproduced by a batch-stratified rank
+test, against **`r sum(p.adjust(pt_r, "BH")[ir] < 0.05)` of `r length(ir)`**
+method hits. A gene list that does not replicate under a weaker, less
+parametric test is not a robust list.
+
+### C. Effect sizes instead of significance counts
+
+```{r effect-sizes}
+r2 <- function(lab) apply(resb, 1, \(x) summary(lm(x ~ lab))$r.squared)
+r2_c <- r2(meta$ctype == "crispatus"); r2_r <- r2(meta$ring == "ring")
+tab7 <- tibble(
+  Measure = c("Median per-gene R²", "Genes with R² > 0.10", "95th percentile R²"),
+  `Community type` = c(round(median(r2_c), 3), as.character(sum(r2_c > 0.10)), round(quantile(r2_c, 0.95), 3)),
+  `Method` = c(round(median(r2_r), 3), as.character(sum(r2_r > 0.10)), round(quantile(r2_r, 0.95), 3)))
+write_csv(tab7, "tables/q3_table7_effect_sizes.csv")
+knitr::kable(tab7, caption = "**Table 7.** How much expression variation each grouping actually accounts for, gene by gene (batch removed). These do not depend on any significance threshold.")
+```
+
+```{r permanova-genes}
+eud <- dist(t(assay(vsd)), method = "euclidean")
+a_c <- adonis2(eud ~ ctype, data = meta, permutations = 999)
+a_r <- adonis2(eud ~ ring, data = meta, permutations = 999)
+r2_c_pm <- round(100 * a_c$R2[1], 1); p_c_pm <- fmt_p(a_c$`Pr(>F)`[1])
+r2_r_pm <- round(100 * a_r$R2[1], 1); p_r_pm <- fmt_p(a_r$`Pr(>F)`[1])
+```
+
+PERMANOVA on the whole expression matrix agrees: community type
+`r r2_c_pm`% (p = `r p_c_pm`) vs method `r r2_r_pm`% (p = `r p_r_pm`) — a tie.
+
+```{r continuous}
+meta$crisp_share <- rel[, "lactobacillus_crispatus"]
+d_cont <- fit(~ rnaseq_batch + crisp_share)
+cont_hits <- sum(results(d_cont, name = cf(d_cont, "crisp_share"), alpha = 0.05)$padj < 0.05, na.rm = TRUE)
+```
+
+### D. Does the result depend on cutting a continuum into two groups?
+
+Replacing the binary cluster label with the **continuous** *L. crispatus*
+share explains `r cont_hits` genes. So the `r n_c`-gene result depends on
+where the community is cut into groups, not on a graded dose–response — a
+second reason to distrust it.
+
+## Figure 3 — The four measures side by side
+
+```{r fig-compare, fig.width=9, fig.height=3.8, fig.cap="**Figure 3.** Community type vs method on three measures that do not depend on how many genes pass a significance threshold. Each panel has its own axis; the two groupings are indistinguishable on all three."}
+cmp <- tibble(
+  measure = factor(rep(c("Median per-gene R²", "Genes with R² > 0.10", "PERMANOVA R² (%)"), each = 2),
+                   levels = c("Median per-gene R²", "Genes with R² > 0.10", "PERMANOVA R² (%)")),
+  grouping = rep(c("Community type", "Method"), 3),
+  value = c(median(r2_c), median(r2_r),
+            sum(r2_c > 0.10), sum(r2_r > 0.10),
+            100 * a_c$R2[1], 100 * a_r$R2[1])
+)
+fig3 <- ggplot(cmp, aes(grouping, value, fill = grouping)) +
+  geom_col(width = 0.6) +
+  geom_text(aes(label = round(value, 3)), vjust = -0.35, size = 3.2) +
+  facet_wrap(~ measure, scales = "free_y") +
+  scale_fill_manual(values = c("Community type" = "#009E73", "Method" = "#D55E00")) +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.18))) +
+  labs(x = NULL, y = NULL, fill = NULL) +
+  theme_bw(11) + theme(panel.grid.minor = element_blank(),
+                       legend.position = "none",
+                       strip.background = element_blank())
+fig3
+ggsave("figures/q3_fig3_comparison.png", fig3, width = 9, height = 3.8, dpi = 300)
+```
+
+## Answer
+
+**No — the data do not show that community type explains more than the method.**
+
+The first version of this notebook answered "yes, three times more" on the
+strength of 535 genes vs 165. That conclusion does not survive scrutiny:
+
+1. **Gene counts are not comparable.** They depend on group sizes, mean
+   expression and test power. Here `r length(ic)` (type) vs `r length(ir)`
+   (method) looked like a 3× difference; on every measure that does not use a
+   significance threshold, the two are **level pegged** (Table 7, Figure 3):
+   median per-gene R² `r round(median(r2_c), 3)` vs `r round(median(r2_r), 3)`;
+   PERMANOVA `r round(100 * a_c$R2[1], 1)`% vs `r round(100 * a_r$R2[1], 1)`%.
+2. **The type gene list does not replicate.** A batch-stratified rank test
+   confirms `r sum(p.adjust(pt_c, "BH")[ic] < 0.05)` of `r length(ic)` type hits
+   but `r sum(p.adjust(pt_r, "BH")[ir] < 0.05)` of `r length(ir)` method hits
+   (Table 6). Prefer the list that survives a weaker test.
+3. **The type result depends on the cut-point.** Using the continuous
+   *L. crispatus* share instead of a binary label gives `r cont_hits` genes.
+4. **The clustering is weak.** Silhouette 0.27–0.34, chosen k = 2 against the
+   best-scoring k = 3, and the second type is better called "mixed/other" than
+   "diverse".
+5. **My earlier "BV collapses the type signal" claim was a coding error**
+   (Table 5). The type effect after adjusting for BV is
+   `r n_type_adj_bv` genes, not 20.
+
+**The defensible conclusion:** the ring has a modest, reproducible association
+with host gene expression (Question 2); community type produces a much larger
+DESeq2 gene count that does not replicate under a rank-based test and vanishes
+when the grouping is made continuous. There is **no evidence here that
+community type explains more than the contraceptive method**.
+
+One-sentence version for a slide:
+
+> "Community type yields more DESeq2 hits than method (535 vs 165) but accounts
+> for the same share of expression variation, its gene list fails to replicate
+> under a rank-based test, and the result disappears when the community is
+> treated as a continuum — so the apparent 3× advantage is a property of the
+> grouping and the test, not of the biology."
+
+## Choices made
+
+- **k = 2, chosen deliberately over the best-scoring k = 3** (silhouette 0.27 vs
+  0.34) so that community type and method are both two-level and comparable.
+  Alternative not chosen: k = 3, which would score better but compare a
+  three-group variable against a two-group one. The weak silhouette is reported
+  as a limitation rather than hidden.
+- **Name "mixed/other" instead of "diverse"**, because 22 of the 67 members are
+  >50% *Lactobacillus*. Alternative not chosen: the previous "diverse" label,
+  which implied BV-like composition.
+- **Four measures of explanatory power, including two threshold-free ones.**
+  Alternative not chosen: the previous sole reliance on gene counts.
+- **Rank test stratified by sequencing batch** to check replication.
+  Alternative not chosen: an unstratified permutation, which destroys batch
+  balance and manufactures false positives.
+- **Every coefficient requested explicitly with `results(name = ...)`.**
+  Alternative not chosen: the default call, which returns the last term and
+  caused the error in the first version.
+- **Continuous *L. crispatus* share reported alongside the cluster label**,
+  to test whether the finding depends on the cut-point.
+- **BV treated as a sensitivity model**; the entanglement between type and BV
+  (Cramér's V ≈ 0.5) is stated rather than resolved.
+
+## How to check this yourself
+
+- **The number that catches me:** `results()` with no `name=` gives the *last*
+  term. Run `resultsNames(d_cb)` on `~ batch + ctype + bv` — the last entry is
+  BV-related, so a default call silently answers a different question. This is
+  exactly the bug that produced the earlier "20 genes".
+- **The replication check:** Table 6. If the type list really were robust,
+  most of the `r length(ic)` hits would pass the rank test. Only
+  `r sum(p.adjust(pt_c, "BH")[ic] < 0.05)` do.
+- **The cut-point check:** `cont_hits` must be small (`r cont_hits`). If a
+  continuous measure gave hundreds of genes, the binary result would be
+  trustworthy instead.
+- **The alpha trap:** gene counts shift with the `alpha` passed to `results()`
+  (521 vs 535 for the same data) because independent filtering depends on it.
+  Always pass `alpha` explicitly when you quote a count.
+- **The labels:** `table(meta$ctype, meta$bv)` must show 38 BV-positive in the
+  mixed/other group out of 67 — not 38/41, which is what the first version
+  said.

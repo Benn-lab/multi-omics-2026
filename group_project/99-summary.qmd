@@ -1,0 +1,137 @@
+---
+title: "Group B — Summary of Findings"
+format: html
+execute:
+  warning: false
+  message: false
+---
+
+This document gathers, in one place, the answers to every question this group
+has asked so far about the 93-participant contraception dataset. Each section
+points to the full analysis document it summarises. Read this before the
+presentation; open the numbered documents when someone asks "how?".
+
+## The dataset in one paragraph
+
+Ninety-three women, each sampled once (a cross-sectional design), each using
+one of three hormonal contraceptives: **injectable** (39), **pill** (28) or
+**vaginal ring** (26). From the same single sample per woman the study
+measured three layers: the vaginal microbiome (220 bacterial species), host
+gene expression (14,226 human genes), and 15 immune signalling molecules
+(cytokines). Metadata records each woman's BV status (Nugent score), pH, STI
+status and the gene-sequencing batch. Details: `00-dataset-guide.qmd`.
+
+## Data quality (01-qc.qmd)
+
+The data is sound. Count-table columns match the metadata rows exactly, so no
+sample is mislabelled. The species table has one shallow sample, **B006**
+(5,247 reads against a median of ~29,000), which was flagged and carried
+through every analysis as a sensitivity check rather than silently deleted.
+The gene table is evenly deep (5.9–24 million reads per sample). The species
+table is 88% zeros — normal for sequencing — metadata is complete, and a
+handful of cytokine values are missing.
+
+## Question 1 — Do the three methods differ in microbiome composition? (02-microbiome-by-arm.qmd)
+
+**No, not convincingly.**
+
+| Test | Arm R² | p |
+|---|---|---|
+| Bray-Curtis, arm only | 3.3% | 0.086 |
+| Arm adjusted for BV + STI | 2.8% | 0.085 |
+| Arm only, B006 removed | 3.5% | 0.105 |
+| Jaccard (presence/absence) | 2.6% | 0.180 |
+
+The three arm colours overlap almost completely on the PCoA; every version of
+the test lands just above the 0.05 line. What really structures these
+communities is **BV status: 22.2% of variation, p = 0.001** — about seven
+times the arm effect. The genus table hints at small shifts in injectable
+users (*Fannyhessea* 5.2% vs 2.0% in pill users; *Sneathia* 3.6% vs 1.1%),
+which remain untested leads rather than findings.
+
+## Question 2 — Does the ring differ from the systemic methods in host gene expression? (03-ring-vs-systemic.qmd)
+
+**Yes — modestly but clearly.** DESeq2 on raw gene counts (ring, 26 women, vs
+pill + injectable pooled, 67; sequencing batch in the design) found **165
+genes at FDR < 5%: 88 up and 77 down in ring users** — 1.2% of all genes.
+
+The direction is not random. The up side is led by immune and inflammatory
+genes — **BPIFA1** (a secreted innate-defence protein of mucous membranes,
+log2 fold change +5.4, the strongest hit in the dataset), **IL1A**
+(inflammatory signalling) and **PTGS2** (COX-2). The down side is led by
+mucosal surface genes (**UPK3B**, **CEACAM7**). This reads as a mild local
+immune activation — biologically plausible for the one method that sits
+physically in the vagina.
+
+Two checks hold it up: 150 of the 165 genes survive once **BV status** enters
+the design, so the signal is not a BV effect in disguise; and BPIFA1 plotted
+across all three arms is visibly ring-specific, so it is not an artefact of
+pooling.
+
+## Question 3 — Does community type explain more of the gene expression than the method does? (04-community-vs-method-genes.qmd)
+
+**Yes — about twice as much.** Community type was defined from the species
+table (Lactobacillus fraction ≥ 0.5 → "lactobacillus-dominant", otherwise
+"diverse": 48 vs 45 women) and tested on the gene table — different tables,
+as the workshop rule demands. The two variables are close to independent
+(every arm splits roughly half and half), so the comparison is fair.
+
+| Measure | Community type | Contraceptive arm |
+|---|---|---|
+| Genes changed (likelihood-ratio test, FDR < 5%) | **274** | **129** |
+| Two-group Wald contrast | 309 genes (dominant vs diverse) | — |
+| PERMANOVA R² on variance-stabilised expression | 1.7% (p = 0.08) | 2.8% (p = 0.14) |
+
+The honest nuance, kept rather than hidden: on the single common scale
+(PERMANOVA of variance-stabilised expression) neither variable dominates, and
+both are small and non-significant. Community type's advantage is
+**concentrated in a specific, significant set of genes**; the arm effect is
+**diffuse, thin and non-significant even with three levels to spend**.
+
+## The combined story
+
+Put the three answers together and one sentence emerges:
+
+> **In this cohort, the vaginal environment is shaped far more by which
+> bacteria live there than by the choice of hormonal contraceptive.**
+
+The methods leave the microbiome nearly unchanged (Q1: ~3%, p ≈ 0.09) and
+shift host expression only mildly (Q2: 1.2% of genes for the ring, the one
+method with a visible hint). But the host tissue responds strongly to the
+microbial state itself (Q3: roughly twice as many genes respond to community
+type as to the method) — a coherent picture in which the microbiome, not the
+hormone delivery route, is the main associate of host biology. And Q2's local
+immune activation in ring users, on top of an unchanged microbiome, suggests
+that if the ring does anything, it acts on the *host side* directly.
+
+## What this study cannot say
+
+- **Causation.** One visit per person, no "before". A ring–host association
+  could reflect who chooses the ring, not the ring itself.
+- **Power.** Several results sit near the significance boundary (arm p ≈
+  0.09). "No evidence of an effect" is not "evidence of no effect"; a small
+  real effect could be hiding in 93 samples.
+- **Absolute amounts.** Both count tables are compositional. "Relative
+  abundance changed" is not "there was less of it".
+- **BV-intermediate women.** Only 3, too few to analyse as their own group.
+
+## Where to go next
+
+1. Test the *Fannyhessea*/*Sneathia* hint in injectable users, ideally within
+   BV-negative women only, where the BV signal does not dominate.
+2. Put the cytokines to work: do the ring's up-regulated genes come with
+   higher IL-1β or IL-17 in the same samples? That would connect Q2's gene
+   signature to a measurable immune phenotype.
+3. Pathway enrichment on the 165 ring genes and the 274 community genes —
+   are these inflammation pathways, epithelial-barrier pathways, or both?
+
+## Choices made
+
+- Summarised only questions actually analysed in this folder (01–04), with
+  every number taken from those documents rather than re-estimated here.
+- Presented the compositional and cross-sectional caveats in every question's
+  interpretation, since each analysis document lists only its own
+  method-level choices.
+- Kept the Q3 nuance (the PERMANOVA R² that does not favor community type)
+  in the summary, because a summary that keeps only the flattering numbers
+  is not a summary.

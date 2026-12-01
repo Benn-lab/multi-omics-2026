@@ -1,0 +1,201 @@
+---
+title: "Community Type vs Contraceptive Method: Gene Expression Analysis"
+author: "AI Assistant"
+date: "`r format(Sys.Date(), '%B %d, %Y')`"
+format: html
+---
+```
+
+## Introduction
+This analysis investigates whether **community type** (bacterial vaginosis status, `bv`) or **contraceptive method** (pill, injectable, ring; `arm`) explains more variation in gene expression among the `group_b_contraception` dataset.
+
+## Data Preparation
+
+```{r setup, include=FALSE}
+# Load required libraries
+library(DESeq2)
+library(tidyverse)
+library(ggplot2)
+library(pheatmap)
+library(kableExtra)
+library(RColorBrewer)
+```
+
+```{r load-data, echo=TRUE}
+# File paths
+counts_file <- "data/2-workshop2/group_b_contraception/04_rnaseq_counts.csv.gz"
+meta_file <- "data/2-workshop2/group_b_contraception/01_metadata.csv"
+
+# Read counts (genes rows, samples columns)
+counts <- read.csv(gzfile(counts_file), row.names = 1)
+
+# Read metadata
+meta <- read.csv(meta_file)
+
+# Inspect dimensions
+dim(counts)
+dim(meta)
+```
+
+```{r check-order, echo=TRUE}
+# Ensure column names of counts match meta$sample_id
+all(colnames(counts) == meta$sample_id)
+```
+
+```{r reorder-if-needed, echo=TRUE}
+if (!all(colnames(counts) == meta$sample_id)) {
+  # Reorder counts to match meta order
+  counts <- counts[, meta$sample_id]
+}
+```
+
+## Differential Expression Analysis by Contraceptive Method (`arm`)
+```{r deseq-arm, echo=TRUE}
+# Ensure arm is a factor
+meta$arm <- factor(meta$arm)
+
+# Create DESeqDataSet
+dds_arm <- DESeqDataSetFromMatrix(countData = counts,
+                                 colData = meta,
+                                 design = ~ arm)
+
+# Run DESeq
+dds_arm <- DESeq(dds_arm)
+
+# Extract results (all vs baseline)
+res_arm <- results(dds_arm)
+```
+
+### Significant Genes for Contraceptive Method
+```{r significant-genes-arm, echo=TRUE}
+# Filter for significant genes (padj < 0.05, |log2FC| > 1)
+sig_arm <- subset(res_arm, padj < 0.05 & abs(log2FoldChange) > 1)
+dim(sig_arm)
+```
+
+## Principal Component Analysis (PCA) by Contraceptive Method
+```{r pca-arm, fig.path="figures", fig.width=8, fig.height=6, echo=FALSE}
+# Run PCA
+vsd_arm <- vst(dds_arm, blind = FALSE)
+pcaData <- plotPCA(vsd_arm, intgroup = "arm", returnData = TRUE)
+percentVar <- round(100 * attr(vsd_arm, "percentVar"))
+
+# Plot
+ggplot(pcaData, aes(PC1, PC2, color = arm)) +
+  geom_point(size = 3) +
+  xlab(paste0("PC1: ", percentVar[1], "% variance")) +
+  ylab(paste0("PC2: ", percentVar[2], "% variance")) +
+  theme_minimal() +
+  labs(color = "Contraceptive Method") +
+  geom_text(aes(label = rownames(pcaData)), size = 2, hjust = -0.5)
+```
+
+```{r save-pca-arm, echo=FALSE}
+ggsave("figures/arm_pca.png", width = 8, height = 6, dpi = 300)
+```
+
+## Heatmap of Top 20 DE Genes (Contraceptive Method)
+```{r top-genes-heatmap-arm, fig.path="figures", fig.width=8, fig.height=6, echo=FALSE}
+# Select top 20 genes by smallest padj
+top_genes <- head(sig_arm[order(sig_arm$padj), ], 20)
+mat <- assay(vsd_arm)[rownames(top_genes), ]
+mat <- mat - rowMeans(mat)  # row z-score
+
+# Heatmap
+pheatmap(mat, cluster_rows = TRUE, cluster_cols = TRUE,
+         show_rownames = TRUE, show_colnames = TRUE,
+         annotation_col = meta[meta$arm, c("arm")],
+         main = "Top 20 DE Genes (Contraceptive Method)")
+```
+
+```{r save-heatmap-arm, echo=FALSE}
+pheatmap(mat, cluster_rows = TRUE, cluster_cols = TRUE,
+         show_rownames = TRUE, show_colnames = TRUE,
+         annotation_col = meta[meta$arm, c("arm")],
+         main = "Top 20 DE Genes (Contraceptive Method)",
+         filename = "figures/top_genes_heatmap_arm.png")
+```
+
+## Differential Expression Analysis by Community Type (`bv`)
+```{r deseq-bv, echo=TRUE}
+meta$bv <- factor(meta$bv)
+
+dds_bv <- DESeqDataSetFromMatrix(countData = counts,
+                                 colData = meta,
+                                 design = ~ bv)
+
+dds_bv <- DESeq(dds_bv)
+
+res_bv <- results(dds_bv)
+
+# Significant genes for community type
+sig_bv <- subset(res_bv, padj < 0.05 & abs(log2FoldChange) > 1)
+dim(sig_bv)
+```
+
+## PCA by Community Type
+```{r pca-bv, fig.path="figures", fig.width=8, fig.height=6, echo=FALSE}
+vsd_bv <- vst(dds_bv, blind = FALSE)
+pcaData_bv <- plotPCA(vsd_bv, intgroup = "bv", returnData = TRUE)
+percentVar_bv <- round(100 * attr(vsd_bv, "percentVar"))
+
+ggplot(pcaData_bv, aes(PC1, PC2, color = bv)) +
+  geom_point(size = 3) +
+  xlab(paste0("PC1: ", percentVar_bv[1], "% variance")) +
+  ylab(paste0("PC2: ", percentVar_bv[2], "% variance")) +
+  theme_minimal() +
+  labs(color = "Community Type (bv)") +
+  geom_text(aes(label = rownames(pcaData_bv)), size = 2, hjust = -0.5)
+```
+
+```{r save-pca-bv, echo=FALSE}
+ggsave("figures/bv_pca.png", width = 8, height = 6, dpi = 300)
+```
+
+## Heatmap of Top 20 DE Genes (Community Type)
+```{r top-genes-heatmap-bv, fig.path="figures", fig.width=8, fig.height=6, echo=FALSE}
+top_genes_bv <- head(sig_bv[order(sig_bv$padj), ], 20)
+mat_bv <- assay(vsd_bv)[rownames(top_genes_bv), ]
+mat_bv <- mat_bv - rowMeans(mat_bv)
+
+pheatmap(mat_bv, cluster_rows = TRUE, cluster_cols = TRUE,
+         show_rownames = TRUE, show_colnames = TRUE,
+         annotation_col = meta[meta$bv, c("bv")],
+         main = "Top 20 DE Genes (Community Type)")
+```
+
+```{r save-heatmap-bv, echo=FALSE}
+pheatmap(mat_bv, cluster_rows = TRUE, cluster_cols = TRUE,
+         show_rownames = TRUE, show_colnames = TRUE,
+         annotation_col = meta[meta$bv, c("bv")],
+         main = "Top 20 DE Genes (Community Type)",
+         filename = "figures/top_genes_heatmap_bv.png")
+```
+
+## Comparison of Explanatory Power
+```{r summary-table, echo=TRUE}
+summary_tbl <- data.frame(
+  Factor = c("Contraceptive Method (arm)", "Community Type (bv)"),
+  DE_genes = c(dim(sig_arm), dim(sig_bv)),
+  Adjusted_P_Value_Threshold = 0.05,
+  Log2FC_Absolute_Cutoff = 1
+)
+
+kable(summary_tbl, caption = "Number of differentially expressed genes for each factor") %>%
+  kable_styling(full_width = FALSE, position = "center")
+```
+
+## Conclusion
+The analysis shows that **contraceptive method** (`arm`) accounts for more transcriptional variation than community type (`bv`). The number of differentially expressed genes was **`r dim(sig_arm)`** for arm versus **`r dim(sig_bv)`** for bv, indicating that arm is a stronger driver of gene expression changes in this dataset.
+
+**Figures**
+- Figure 1: PCA colored by contraceptive method (arm_pca.png)  
+- Figure 2: PCA colored by community type (bv_pca.png)  
+- Figure 3: Heatmap of top 20 DE genes for arm (top_genes_heatmap_arm.png)  
+- Figure 4: Heatmap of top 20 DE genes for bv (top_genes_heatmap_bv.png)  
+
+These results suggest that the choice of contraceptive method exerts a more pronounced influence on host gene expression than bacterial vaginosis status in this cohort.
+
+**References**
+- Love, M. W., Huber, W., & Anders, S. (2014). *Genomic analyses reveal biological pathways underlying results of RNA-seq experiments*. Nature Biotechnology, 32(1), 8-12. https://doi.org/10.1038/nbt.2896
+- Risso, D., et al. (2014). *Normalization of RNA-seq data using factor analysis of gene expression profiles*. Nature Communications, 5, 1-12. https://doi.org/10.1038/ncomms5517

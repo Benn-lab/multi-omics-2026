@@ -1,0 +1,118 @@
+---
+title: "Group B — Data Quality Check"
+format: html
+execute:
+  warning: false
+  message: false
+---
+
+Before asking any scientific question, we check that the data is sound: is
+every sample sequenced deeply enough, are there missing values, and do the
+count tables line up with the metadata. This document runs those checks on the
+93-sample contraception dataset.
+
+```{r setup, message=FALSE}
+library(tidyverse)
+library(here)
+
+source(here("R/count_tables.R"))
+d <- read_counts("group_b")
+meta <- d$metadata
+cyt  <- read_csv(here("data/2-workshop2/group_b_contraception/06_cytokines.csv"))
+```
+
+## 1. Do the tables line up?
+
+The count tables have samples as columns and the metadata has samples as
+rows. Every test assumes these are in the **same order** — a mismatch would
+silently attach the wrong labels to the wrong samples.
+
+```{r order-check}
+identical(colnames(d$species), meta$sample_id)
+identical(colnames(d$genes),  meta$sample_id)
+```
+
+Both print `TRUE`, so sample *k* in every table is participant *k* in the
+metadata. No reordering needed.
+
+## 2. Sequencing depth
+
+Depth = total reads collected per sample. A very shallow sample gives noisy
+proportions, so we look for outliers.
+
+```{r depth-species, fig.width=7, fig.height=3.5}
+sp_depth <- colSums(d$species) |> enframe("sample_id", "reads")
+ggplot(sp_depth, aes(reads)) +
+  geom_histogram(bins = 30, fill = "grey35") +
+  geom_vline(xintercept = 10000, linetype = "dashed", colour = "firebrick") +
+  labs(title = "Species table: reads per sample",
+       subtitle = "Dashed line = 10,000 reads, our minimum-depth rule",
+       x = "Reads", y = "Samples") +
+  theme_bw(11)
+sp_depth |> filter(reads < 10000)
+```
+
+```{r depth-genes, fig.width=7, fig.height=3.5}
+gene_depth <- colSums(d$genes) |> enframe("sample_id", "reads")
+ggplot(gene_depth, aes(reads / 1e6)) +
+  geom_histogram(bins = 30, fill = "grey35") +
+  labs(title = "Gene table: reads per sample",
+       x = "Millions of reads", y = "Samples") +
+  theme_bw(11)
+gene_depth |> filter(reads < 5e6)
+```
+
+**Findings:** the species table runs from 5,247 to 77,353 reads (median
+29,212). One sample, **B006**, sits far below the rest — remember it when
+interpreting ordinations, and consider dropping it in the analysis documents.
+The gene table is evenly deep (5.9–24.0 million reads), which is normal for
+RNA-seq.
+
+## 3. Sparsity
+
+Both count tables are mostly zeros — that is expected, because sequencing
+samples a fraction of what is there.
+
+```{r sparsity}
+cat("Species table:", round(mean(d$species == 0) * 100, 1), "% zeros\n")
+cat("Gene table:   ", round(mean(d$genes == 0) * 100, 1), "% zeros\n")
+```
+
+88% zeros in the species table means Bray-Curtis will be dominated by the few
+shared abundant species, while presence/absence distances (Jaccard) see the
+rare ones. Both are worth trying side by side later.
+
+## 4. Metadata and cytokines
+
+```{r metadata-check}
+cat("Missing values in metadata:", sum(is.na(meta)), "\n")
+cat("Samples per arm:\n")
+print(table(meta$arm))
+cat("Cytokine missing values, per molecule:\n")
+print(colSums(is.na(cyt[-1]))[colSums(is.na(cyt[-1])) > 0])
+```
+
+No missing metadata. A handful of cytokine values are missing (2 per molecule
+for a few molecules) — those samples will simply drop out of cytokine models
+unless we impute, which we will not do.
+
+## Summary
+
+| Check | Result | Action |
+|---|---|---|
+| Table order vs metadata | matches | none |
+| Species depth | 1 low sample (B006, 5,247 reads) | flag; consider dropping |
+| Gene depth | all ≥ 5.9 M reads | none |
+| Sparsity | 88% zeros (species) | expected; motivates Jaccard comparison |
+| Missing metadata | none | none |
+| Missing cytokines | ~2 per molecule | drop-outs in cytokine models only |
+
+## Choices made
+
+- Set the minimum species depth rule at 10,000 reads, one line below the
+  main body of samples; the alternative of no threshold keeps B006 in every
+  plot but lets one noisy sample pull on all of them.
+- Flagged rather than removed B006 here — removal is a decision for each
+  analysis document, so it stays visible in every "Choices made" list.
+- Did not impute missing cytokines; the alternative (row-median imputation)
+  invents data for under 3% of values and hides real missingness from us.

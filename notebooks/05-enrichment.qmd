@@ -14,6 +14,7 @@ execute:
 > result tables from the setup chunk, and to put its code under the step you are
 > working on.
 
+
 ```{r setup}
 library(tidyverse)
 library(here)
@@ -53,7 +54,7 @@ nrow(species_by_outcome)
 
 **1. Testing 50 gene sets, how many come out at padj < 0.05 if none are truly enriched?**
 
-- *Your answer:*
+- *Your answer:* 
 
 **2. Your outcome gene list was 838 up and 860 down, almost balanced. Does that make you more or less willing to believe an enrichment?**
 

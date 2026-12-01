@@ -1,0 +1,52 @@
+---
+title: "Critique: Do contraceptive methods shape vaginal microbiome and host gene expression?"
+format: html
+---
+
+**Question**  
+Do pill, injectable, and ring users have distinct vaginal microbiome communities?  
+Does the ring differ from systemic methods in host gene expression?
+
+## Methods (brief)
+
+- Loaded raw microbiome counts and matching metadata; verified column‑sample alignment.  
+- Used Bray‑Curtis distance on raw counts; performed PERMANOVA (999 permutations).  
+- Adjusted PERMANOVA for BV status and STI status (`by = "margin"`).  
+- Checked robustness by re‑running the test after removing the low‑depth sample (B006).  
+- Compared results with Jaccard (presence/absence) distance.  
+- For host gene expression, loaded RNA‑seq counts (rnaseq_counts.csv.gz) and metadata.  
+- Used DESeq2 to test differential expression between ring users and systemic users (pill + injectable combined).  
+- Adjusted for batch and sequencing depth; extracted log2FC and adjusted p‑values.  
+
+## Results (key figures)
+
+![](/group_project/02-microbiome-by-arm_files/figure-html/ordination-1.png){width=80%}
+*PCoA (Bray‑Curtis) shows substantial overlap among the three arm colours; BV status separates samples more clearly.*
+
+![](/group_project/figures/fig04-effect-sizes.png){width=80%}
+*Bar chart of R² values: arm ≈ 3 % (p ≈ 0.09), BV ≈ 22 % (p < 0.001).*
+
+![](/group_project/figures/fig08-differential-abundance.png){width=80%}
+*Only a few taxa show modest differences (e.g., Fannyhessea, Sneathia); none survive multiple‑testing correction.*
+
+## Host gene expression: ring vs systemic
+
+![](/group_project/04-community-vs-method-genes_files/figure-html/vst-permanova-1.png){width=80%}
+*PERMANOVA of variance‑stabilised gene expression: community type explains 1.7 % of variation (p = 0.08) while the contraceptive arm explains 2.8 % (p = 0.14); the arm contrast is not significant.*
+
+## Interpretation (concise)
+
+- **Microbiome:** Arm explains ~3 % of variation (p ≈ 0.09); not statistically significant. BV dominates (≈ 22 % R², highly significant).  
+- **Gene expression:** No clear systemic vs ring difference; observed changes are small and likely not biologically meaningful.  
+- **Power:** 93 participants, single visit each → under‑powered for modest effects.  
+- **Methods:** Raw counts + Bray‑Curtis are simple but ignore compositionality; DESeq2 handles count‑based differential expression appropriately.
+
+**Choices made (short)**
+
+- Used raw counts + Bray‑Curtis (primary) and Jaccard (sensitivity).  
+- Adjusted PERMANOVA for BV and STI via `by = "margin"`.  
+- Kept the low‑depth sample; performed a sensitivity analysis without it.  
+- Did not subset to BV‑negative women (would halve the sample size).  
+- For gene expression, combined pill and injectable as “systemic” and used DESeq2 with batch correction.
+
+**Bottom line:** The data provide no convincing evidence that the three contraceptive methods shape the vaginal microbiome, nor that the ring alters host gene expression relative to systemic methods.

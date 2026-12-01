@@ -1,0 +1,7 @@
+Model,Genes at FDR<0.05
+type alone,535
+"type, adjusting for method",343
+"type, adjusting for BV",180
+method alone,165
+"method, adjusting for type",152
+"BV, adjusting for type",35

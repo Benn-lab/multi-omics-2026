@@ -1,0 +1,113 @@
+---
+title: "Group B — The Contraception Dataset"
+format: html
+execute:
+  warning: false
+  message: false
+---
+
+This document introduces the dataset your group is working with and the
+questions it can answer. Read it once as a group before you write any code.
+The official schedule and sub-question menu are on the
+[Group Project page](https://elsherbini.github.io/data-science-for-biology/materials/2-workshop2/7-group-project/)
+of the workshop website.
+
+## The study in one paragraph
+
+Ninety-three participants, each sampled **once** (a cross-sectional study, not
+a before-and-after trial). Everyone uses one of three contraceptive methods:
+the **combined pill** (28 people), a **hormonal injectable** (39), or the
+**vaginal ring** (26). Alongside the method, the study recorded each
+participant's vaginal microbiome (which bacteria and how many), their gene
+expression (which genes the vaginal tissue was switching on), and fifteen
+immune signalling molecules (cytokines) measured in the same samples. The
+central question of the whole dataset is whether **hormonal contraception
+changes the vaginal environment** — its bacteria, its immune state, or both —
+in ways that matter for health.
+
+## The three data layers
+
+Every sample has three measurements taken at the same moment. Load them all
+with `source(here("R/count_tables.R"))` and `read_counts("group_b")`.
+
+| Layer | File | Size | What it measures |
+|---|---|---|---|
+| Species counts | `02_microbiome_counts.csv` | 220 species × 93 samples | Which bacteria are present, and roughly how abundant |
+| Gene counts | `04_rnaseq_counts.csv.gz` | 14,226 genes × 93 samples | Which human genes the vaginal tissue is expressing |
+| Cytokines | `06_cytokines.csv` | 15 molecules × 93 samples | Immune signalling: inflammation (IL-1β, IL-6, TNF-α), T-cell responses (IL-17, IFN-γ), regulation (IL-10) |
+
+Supporting files: `01_metadata.csv` (one row per sample, described below),
+`03_microbiome_taxonomy.csv` (species → genus → family …),
+`05_gene_annotation.csv` (gene ID → gene symbol).
+
+## Who is in the sample
+
+The metadata columns are: `arm` (contraceptive method), `bv` (Nugent-based
+bacterial vaginosis status), `nugent` (0–10 score; ≥7 is BV), `ph`, `any_sti`
+(any sexually transmitted infection, yes/no) and `rnaseq_batch` (which machine
+run the gene sequencing happened in).
+
+| | intermediate | negative | positive |
+|---|---|---|---|
+| injectable (39) | 0 | 20 | 19 |
+| pill (28) | 2 | 16 | 10 |
+| ring (26) | 1 | 15 | 10 |
+
+BV is common in every arm (roughly 40%), STI status is roughly split 50/50,
+and the gene data was processed in two batches (`B1`: 47, `B2`: 46) that must
+never be confused with a biological group.
+
+## What makes this study good — and its limits
+
+**Good:** three biologically distinct hormonal exposures (systemic pill and
+injection vs local ring), all measured in the same visit, with microbiome,
+transcriptome and immune data on the same people. That combination is rare.
+
+**Limits to keep in mind while you interpret:**
+
+- **Cross-sectional.** One visit per person. If arms differ, you cannot tell
+  whether the contraception *caused* it or people who chose that method
+  already differed. There is no "before" to compare with.
+- **Both count tables are compositional.** Sequencing gives proportions, not
+  absolute amounts. "Lactobacillus went down" may really mean "something else
+  went up". Never define a group from one table and test it in the same table.
+- **Arms are unequal in size** (39 / 28 / 26) and only 3 people are
+  BV-intermediate — that group is too small to analyse separately.
+- Median depth in the species table is about 28,500 reads, but the range is
+  wide, so rarefaction-free methods (Bray-Curtis, CLR) and library-size checks
+  matter.
+
+## The questions this dataset can answer
+
+Big question, three layers, one per data type:
+
+1. **Does the vaginal microbiome differ by contraceptive arm?** — Bray-Curtis
+   and Jaccard ordinations coloured by `arm`, PERMANOVA for the R² and
+   p-value, then which taxa drive the difference. Covariates to respect:
+   `bv`, `any_sti`, `ph`.
+2. **Does the immune response differ by arm?** — the cytokine panel as the
+   outcome: compare the fifteen molecules across arms (do inflammatory
+   cytokines track the BV-negative Lactobacillus-dominant samples?), and ask
+   whether the microbiome explains immune variation better than `arm` does.
+3. **Which human genes respond?** — DESeq2 on the gene counts (raw counts
+   only) between arms, or between BV-positive and BV-negative within an arm,
+   then pathway enrichment to name the biology. Check the order of count
+   columns against the metadata rows first; include `rnaseq_batch` in the
+   design so batch does not masquerade as biology.
+
+A question that ties the layers together — usually the strongest group
+presentation: **do the microbiome differences of question 1 line up with the
+immune differences of question 2?** For example, does a low-Lactobacillus
+community come with higher IL-17 or IL-1β in the same samples?
+
+## Choices made
+
+- Framed the project around one cross-sectional comparison across three arms,
+  with BV and STI as covariates — the alternative of treating BV-positive vs
+  negative as the primary contrast is kept as a sub-question, not the headline.
+- Presented the cytokine panel as its own layer rather than pre-summarising it
+  into a single "inflammation score" — the alternative (PCA on the 15
+  molecules) can be added later if the group wants one immune number per
+  sample.
+- Did not pre-filter or transform anything here; all transformation decisions
+  belong to the individual analysis documents, where each will be listed.

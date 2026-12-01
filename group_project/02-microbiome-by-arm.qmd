@@ -1,0 +1,194 @@
+---
+title: "Group B — Do the Three Contraceptive Methods Differ in Microbiome Composition?"
+format: html
+execute:
+  warning: false
+  message: false
+---
+
+**Question:** do pill, injectable and ring users have different vaginal
+microbiome communities?
+
+Before any test, we re-run the quality checks (full detail in `01-qc.qmd`),
+then compare the three arms with an ordination and a PERMANOVA.
+
+```{r setup, message=FALSE}
+library(tidyverse)
+library(here)
+library(microViz)
+library(phyloseq)
+library(vegan)
+library(patchwork)
+
+source(here("R/count_tables.R"))
+
+ps <- as_counts(dataset = "group_b", table = "microbiome")
+meta <- as(sample_data(ps), "data.frame")
+```
+
+## Quality check
+
+```{r qc-order}
+# The single most dangerous silent error: if the columns of the count table
+# are not in the same order as the metadata rows, every label below is wrong.
+stopifnot(identical(colnames(otu_table(ps)), meta$sample_id))
+cat("Table order matches metadata: OK (", ncol(otu_table(ps)), "samples )")
+```
+
+```{r qc-depth, fig.width=7, fig.height=3}
+# Sequencing depth: how many reads each sample contributed. A very shallow
+# sample gives noisy proportions.
+depth <- colSums(otu_table(ps)) |> enframe("sample_id", "reads")
+ggplot(depth, aes(reads / 1000)) +
+  geom_histogram(bins = 30, fill = "grey35") +
+  geom_vline(xintercept = 10, linetype = "dashed", colour = "firebrick") +
+  labs(title = "Reads per sample", subtitle = "Dashed line = 10,000-read rule",
+       x = "Thousand reads", y = "Samples") +
+  theme_bw(11)
+depth |> filter(reads < 10000)
+```
+
+```{r qc-sparsity}
+cat("Species table is", round(mean(otu_table(ps) == 0) * 100), "% zeros;",
+    "metadata has", sum(is.na(meta)), "missing values")
+```
+
+**QC verdict:** tables line up; one shallow sample (**B006**, 5,247 reads,
+the single point left of the dashed line); 88% zeros, which is normal;
+metadata complete. We keep all 93 samples but re-run the main test without
+B006 later as a robustness check.
+
+## The ordination
+
+```{r ordination, fig.width=8, fig.height=4}
+# Bray-Curtis on the raw counts: "how different is the species makeup of any
+# two people?" PCoA then draws a map so that distance on the map ≈ that
+# difference. Same ordination twice; only the colouring changes.
+ord <- ps |> tax_transform(trans = "identity") |> dist_calc(dist = "bray") |>
+  ord_calc(method = "PCoA")
+eig <- ord_get(ord)$CA$eig
+share <- round(100 * eig / sum(eig[eig > 0]), 1)
+
+p_arm <- ord |> ord_plot(colour = "arm", auto_caption = NA) +
+  labs(title = "Coloured by arm") + theme_bw(11)
+p_bv  <- ord |> ord_plot(colour = "bv", auto_caption = NA) +
+  labs(title = "Coloured by BV status") + theme_bw(11)
+p_arm | p_bv +
+  plot_annotation(
+    title = paste0("Bray-Curtis PCoA — axis 1: ", share[["MDS1"]],
+                   "%, axis 2: ", share[["MDS2"]], "% of variation"))
+```
+
+By eye the three arm colours overlap heavily, while the BV colours separate.
+Now the numbers.
+
+## PERMANOVA
+
+PERMANOVA asks: if we shuffled the arm labels onto random people, how often
+would we see group differences at least this large? The p-value is that
+chance (here from 999 shuffles); R² is the share of community variation
+explained.
+
+```{r permanova}
+dist_bray <- dist_get(ord)
+set.seed(1)
+
+# 1. Arm alone
+a_arm <- adonis2(dist_bray ~ arm, data = meta, permutations = 999)
+
+# 2. Arm adjusting for the things that are known to shape this community.
+#    by = "margin" gives each term its own share, as if entered last.
+a_adj <- adonis2(dist_bray ~ arm + bv + any_sti, data = meta,
+                 permutations = 999, by = "margin")
+
+# 3. Robustness: same test without the shallow sample B006. The reduced
+#    distance matrix must be stored in a variable first, so that adonis2
+#    receives it as the left-hand side of a formula.
+keep <- rownames(meta) != "B006"
+dist_no6 <- as.matrix(dist_bray)[keep, keep] |> as.dist()
+a_no6 <- adonis2(dist_no6 ~ arm, data = meta[keep, ], permutations = 999)
+
+# 4. Jaccard (presence/absence only): does the answer survive if we ignore
+#    how many reads each species got?
+dist_jac <- ps |> tax_transform(trans = "binary") |> dist_calc(dist = "jaccard") |>
+  dist_get()
+a_jac <- adonis2(dist_jac ~ arm, data = meta, permutations = 999)
+
+tibble(
+  test = c("Bray-Curtis, arm only", "Bray-Curtis, arm adjusted for bv + sti",
+           "Bray-Curtis, arm only, B006 removed", "Jaccard, arm only"),
+  R2 = c(a_arm$R2[1], a_adj$R2[1], a_no6$R2[1], a_jac$R2[1]),
+  p_value = c(a_arm$`Pr(>F)`[1], a_adj$`Pr(>F)`[1], a_no6$`Pr(>F)`[1],
+              a_jac$`Pr(>F)`[1])
+) |> mutate(R2 = scales::percent(R2, accuracy = 0.1),
+            p_value = round(p_value, 3))
+
+bv_r2 <- scales::percent(a_adj$R2["bv"], accuracy = 0.1)
+bv_p  <- a_adj$`Pr(>F)`["bv"]
+```
+
+For comparison, in the adjusted model BV itself explains `r bv_r2`
+(p = `r bv_p`) — four to eight times the arm effect.
+
+## What the arms do differ in
+
+```{r genus-table}
+# Mean relative abundance of the eight most common genera, per arm. Descriptive
+# only -- no test, because compositional shares are not amounts.
+gm <- tax_agg(ps, rank = "Genus") |> otu_table() |> as("matrix") |> t()
+gm_rel <- sweep(gm, 1, rowSums(gm), "/")
+top <- names(sort(colMeans(gm_rel), decreasing = TRUE))[1:8]
+round(100 * t(sapply(top, \(g) tapply(gm_rel[, g], meta$arm, mean))), 1)
+```
+
+## Answer
+
+**Overall answer: no — the three methods do not produce convincingly
+different vaginal microbiomes.**
+
+1. **What we tested:** whether community composition (Bray-Curtis on 220
+   species, 93 people) differs between pill (28), injectable (39) and ring
+   (26) users, using a PCoA ordination to look and PERMANOVA to test.
+2. **What we found:** contraceptive arm explains about 3% of the variation
+   in community composition, with p ≈ 0.09 — just above the 0.05 line — and
+   the result does not budge when we drop the one poor-quality sample
+   (B006), switch to a presence/absence distance (Jaccard), or adjust for
+   STI status. The one thing that *really* separates these samples is BV
+   status, which explains about 22% of the variation.
+3. **The takeaway:** at one visit per person, this study gives no solid
+   evidence that the choice of hormonal contraceptive shapes the vaginal
+   microbiome. If there is an arm effect, it is small (a few percent of
+   variation at most) and this study alone cannot confirm it.
+
+**Two refinements worth saying out loud:**
+
+- **This is "no evidence of an effect", not "evidence of no effect."** A
+  p-value of 0.09 with only 93 people is what a small-but-real effect looks
+  like when a study is underpowered — we cannot distinguish "nothing there"
+  from "something small we could not confirm".
+- **The interesting residue:** the genus table hints that injectable users
+  carry more *Fannyhessea* and *Sneathia* (5.2% vs 2.0% and 3.6% vs 1.1%
+  relative to pill users). Small and untested, but it is the thread to pull
+  next — for example by comparing arms *within* BV-negative women only,
+  where the BV signal is not dominating everything.
+
+One-sentence version for a slide:
+
+> "Contraceptive method explains ~3% of microbiome variation (p ≈ 0.09) —
+> a hint at most — while BV status dominates the community (R² ≈ 22%); the
+> data do not show that pill, injectable and ring users have different
+> vaginal microbiomes."
+
+With one visit per person, none of these comparisons can say anything causal.
+
+## Choices made
+
+- Used Bray-Curtis on raw counts as the primary distance; Jaccard added as a
+  sensitivity check — the alternative of CLR + Euclidean was not used here.
+- Adjusted the main test for `bv` and `any_sti` with `by = "margin"`, since BV
+  is a strong known driver; the alternative of reporting the crude arm test
+  alone risks crediting arm with BV's share.
+- Kept the shallow sample B006 in the main test and repeated the test without
+  it, rather than dropping it outright.
+- Did not subset to BV-negative samples only — a stratified analysis is a
+  possible follow-up but halves the sample size.

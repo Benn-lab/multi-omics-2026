@@ -1,0 +1,4 @@
+Measure,Community type,Method (ring vs systemic)
+DESeq2 hits (FDR<0.05),535,165
+Rank test hits (FDR<0.05),0,21
+DESeq2 hits that the rank test confirms,0,15

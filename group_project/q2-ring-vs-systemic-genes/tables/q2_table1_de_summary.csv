@@ -1,0 +1,6 @@
+Result,Count
+Genes tested (after independent filtering),14226
+FDR < 0.05,165
+  more active in ring,88
+  more active in systemic,77
+  of which |shrunken log2FC| > 1,40
