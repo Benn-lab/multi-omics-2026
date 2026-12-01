@@ -1,0 +1,245 @@
+---
+title: "Custom RNA‑seq dataset: inspection and quality control"
+author: "Benn-lab"
+date: "`r Sys.Date()`"
+format: html
+toc: true
+toc-depth: 2
+toc-location: left
+code-fold: false
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  warning = FALSE,
+  message = FALSE,
+  fig.width = 8,
+  fig.height = 6
+)
+```
+
+## Load the data
+
+First, load the custom dataset using the helper we wrote.
+
+```{r load}
+source(here::here("R/load_my_study.R"))
+d <- load_my_study()
+```
+
+## Metadata overview
+
+How many samples do we have? What groups are defined?
+
+```{r metadata-summary}
+library(tidyverse)
+
+meta <- d$metadata
+cat("Total samples:", nrow(meta), "\n")
+cat("Samples with missing group:", sum(is.na(meta$group)), "\n")
+cat("Group counts:\n")
+table(meta$group, useNA = "always")
+```
+
+Which sample is missing group information?
+
+```{r missing-group}
+meta %>% filter(is.na(group))
+```
+
+Let's look at the first few rows of the metadata.
+
+```{r meta-head}
+head(meta, 10)
+```
+
+## Gene expression matrix
+
+Dimensions of the count matrix:
+
+```{r matrix-dims}
+genes <- d$genes
+cat("Genes:", nrow(genes), "\n")
+cat("Samples:", ncol(genes), "\n")
+```
+
+Check the range of expression values. Are they integers (raw counts) or continuous (normalized)?
+
+```{r value-range}
+summary(c(genes))
+```
+
+Plot a histogram of all expression values (log‑scaled to see low counts).
+
+```{r hist-values}
+library(ggplot2)
+ggplot(tibble(value = c(genes)), aes(x = value)) +
+  geom_histogram(bins = 100, fill = "steelblue", alpha = 0.8) +
+  scale_x_log10() +
+  labs(
+    title = "Distribution of expression values (log scale)",
+    x = "Expression (log10)",
+    y = "Frequency"
+  ) +
+  theme_minimal()
+```
+
+## Sample‑wise summaries
+
+Compute total expression (library size) per sample.
+
+```{r libsize}
+libsize <- colSums(genes)
+meta <- meta %>%
+  mutate(libsize = libsize[sample_id])
+
+ggplot(meta, aes(x = sample_id, y = libsize, fill = group)) +
+  geom_col() +
+  scale_y_log10() +
+  labs(
+    title = "Library size per sample",
+    x = "Sample",
+    y = "Total expression (log10)"
+  ) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 90, hjust = 1, size = 6))
+```
+
+Number of genes detected (expression > 0) per sample.
+
+```{r detected-genes}
+detected <- colSums(genes > 0)
+meta <- meta %>%
+  mutate(detected = detected[sample_id])
+
+ggplot(meta, aes(x = sample_id, y = detected, fill = group)) +
+  geom_col() +
+  labs(
+    title = "Number of detected genes per sample",
+    x = "Sample",
+    y = "Genes with expression > 0"
+  ) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 90, hjust = 1, size = 6))
+```
+
+## Principal component analysis (PCA)
+
+Because the expression values are continuous (likely log‑normalized), we can run PCA directly on the matrix.
+
+```{r pca}
+# Transpose: genes in columns, samples in rows
+pca <- prcomp(t(genes), scale. = TRUE, center = TRUE)
+
+# Variance explained
+var_explained <- pca$sdev^2 / sum(pca$sdev^2)
+var_df <- tibble(
+  PC = 1:length(var_explained),
+  var_explained = var_explained,
+  cum_var = cumsum(var_explained)
+)
+
+# Scree plot
+ggplot(var_df %>% filter(PC <= 20), aes(x = PC, y = var_explained)) +
+  geom_col(fill = "steelblue") +
+  geom_line(aes(y = cum_var), color = "darkred", linewidth = 1) +
+  geom_point(aes(y = cum_var), color = "darkred") +
+  scale_y_continuous(
+    "Variance explained",
+    sec.axis = sec_axis(~ ., name = "Cumulative variance")
+  ) +
+  labs(title = "Scree plot: PCA variance explained") +
+  theme_minimal()
+```
+
+Plot the first two PCs, coloured by group.
+
+```{r pca-plot}
+pca_scores <- as_tibble(pca$x[, 1:10]) %>%
+  mutate(sample_id = rownames(pca$x)) %>%
+  left_join(meta, by = "sample_id")
+
+ggplot(pca_scores, aes(x = PC1, y = PC2, colour = group)) +
+  geom_point(size = 3) +
+  labs(
+    title = "PCA: PC1 vs PC2",
+    x = paste0("PC1 (", round(var_explained[1] * 100, 1), "%)"),
+    y = paste0("PC2 (", round(var_explained[2] * 100, 1), "%)")
+  ) +
+  theme_minimal()
+```
+
+## Batch effects?
+
+Check if the two sample sources (CSV vs Excel2) form separate clusters.
+
+```{r batch-effect}
+pca_scores <- pca_scores %>%
+  mutate(source = if_else(!is.na(group_csv), "CSV (tumor)", "Excel2 (Ambs)"))
+
+ggplot(pca_scores, aes(x = PC1, y = PC2, colour = source)) +
+  geom_point(size = 3) +
+  labs(
+    title = "PCA coloured by data source",
+    x = paste0("PC1 (", round(var_explained[1] * 100, 1), "%)"),
+    y = paste0("PC2 (", round(var_explained[2] * 100, 1), "%)")
+  ) +
+  theme_minimal()
+```
+
+## Gene‑level summaries
+
+Mean expression across samples for each gene.
+
+```{r gene-means}
+gene_means <- rowMeans(genes)
+gene_vars <- apply(genes, 1, var)
+
+gene_summary <- tibble(
+  gene_id = rownames(genes),
+  mean = gene_means,
+  variance = gene_vars,
+  detected = rowSums(genes > 0)
+)
+
+ggplot(gene_summary, aes(x = mean, y = variance)) +
+  geom_hex(bins = 80) +
+  scale_x_log10() +
+  scale_y_log10() +
+  labs(
+    title = "Mean‑variance relationship",
+    x = "Mean expression (log10)",
+    y = "Variance (log10)"
+  ) +
+  theme_minimal()
+```
+
+## Save processed metadata
+
+We'll save the augmented metadata for later steps.
+
+```{r save-meta}
+write_csv(meta, here::here("my_study/tables/metadata_augmented.csv"))
+cat("Saved metadata to my_study/tables/metadata_augmented.csv\n")
+```
+
+## Summary of findings
+
+1. **Dataset size:** `r nrow(genes)` genes × `r ncol(genes)` samples.
+2. **Groups:** `r sum(meta$group == "tumor", na.rm = TRUE)` tumor, `r sum(meta$group == "normal", na.rm = TRUE)` normal, `r sum(is.na(meta$group))` missing.
+3. **Expression values:** continuous (range `r round(min(genes), 2)` – `r round(max(genes), 2)`), likely log‑normalized.
+4. **PCA:** The first two PCs explain `r round(var_explained[1] * 100, 1)`% and `r round(var_explained[2] * 100, 1)`% of variance.
+5. **Batch effect:** There appears to be a separation by data source (CSV vs Excel2), which may confound tumor‑normal comparisons.
+
+## Next steps
+
+- Decide whether to use raw counts (if available) or proceed with normalized data.
+- If using normalized data, consider `limma‑voom` for differential expression.
+- Remove the sample with missing group.
+- Account for batch effect (data source) in downstream models.
+
+```{r}
+# Clean up
+rm(list = ls())
+```
