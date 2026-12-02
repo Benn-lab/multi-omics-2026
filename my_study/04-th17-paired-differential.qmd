@@ -1,0 +1,390 @@
+---
+title: "Step 2 — Paired Th17 differential expression (tumor vs adjacent normal)"
+subtitle: "Objectives 1 & 2: quantify Th17 genes and identify differentially expressed cytokines/chemokines"
+author: "Benn-lab"
+date: "`r Sys.Date()`"
+format: html
+toc: true
+toc-depth: 2
+toc-location: left
+fig-width: 8
+fig-height: 6
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  warning = FALSE,
+  message = FALSE,
+  fig.width = 8,
+  fig.height = 6
+)
+
+library(tidyverse)
+library(limma)
+library(readr)
+library(stringr)
+library(ggsci)
+library(patchwork)
+library(pheatmap)
+```
+
+## What this notebook answers
+
+Two of your specific objectives:
+
+1. **Quantify and compare** Th17‑associated genes between tumor and adjacent
+   non‑tumor tissue.
+2. **Identify differentially expressed Th17‑associated cytokines and chemokines**
+   between the two tissues.
+
+Because your samples are **matched** (tumour and adjacent normal from the *same
+patient*), the right test is a **paired** test — it asks "within each patient, does
+the tumour differ from that patient's own normal tissue?". This removes between‑patient
+noise and is more powerful than lumping all tumours against all normals.
+
+We also run the **unpaired** version (all 96 samples, correcting for cohort) so you
+can report both and see how they agree.
+
+---
+
+## Load the study table and the 32 measurable Th17 genes
+
+```{r load}
+built <- here::here("R/build_study_table.R")
+source(here::here("R/build_study_table.R"))
+source(here::here("R/load_my_study.R"))
+
+study <- read_csv(here::here("my_study/tables/study_table.csv"), show_col_types = FALSE)
+expr  <- load_my_study()$genes
+
+# The 32 Th17-panel genes that exist in the expression matrix
+panel <- th17_panel() %>% filter(gene %in% rownames(expr))
+th17 <- expr[panel$gene, , drop = FALSE]
+
+cat("Th17 genes analysed:", nrow(th17), "\n")
+```
+
+---
+
+## Part A — Paired analysis (46 pairs, 92 samples)
+
+### The paired design in plain words
+
+The model has one column **per patient** plus one column for **tissue**. The patient
+columns "absorb" each patient's baseline level, so the `tissue` coefficient measures
+the tumour‑vs‑normal difference *within* each patient (and then averages across the
+46 patients). In limma this is:
+
+> `~ patient + tissue`  →  coefficient `tissuetumor` = paired tumour‑vs‑normal.
+
+```{r paired-de}
+paired_meta <- study %>%
+  filter(!is.na(pair_id)) %>%
+  arrange(cohort, sample_number) %>%
+  mutate(patient = factor(patient),
+         tissue  = factor(tissue, levels = c("normal", "tumor")))
+
+Xp <- th17[, paired_meta$sample_id, drop = FALSE]
+stopifnot(all(colnames(Xp) == paired_meta$sample_id))   # order-check before testing
+
+design_paired <- model.matrix(~ patient + tissue, data = paired_meta)
+
+fit_paired <- lmFit(Xp, design_paired)
+fit_paired <- eBayes(fit_paired, trend = TRUE)            # data are already log2
+
+res_paired <- topTable(fit_paired, coef = "tissuetumor",
+                       number = Inf, sort.by = "none")
+res_paired$gene <- rownames(res_paired)
+```
+
+```{r paired-summary}
+sig_paired <- res_paired %>% filter(adj.P.Val < 0.05)
+cat("Significant Th17 genes (paired, FDR < 0.05):", nrow(sig_paired),
+    "of", nrow(res_paired), "\n")
+cat("  higher in tumor:", sum(sig_paired$logFC > 0), "\n")
+cat("  higher in normal:", sum(sig_paired$logFC < 0), "\n")
+```
+
+```{r paired-table}
+res_paired %>%
+  left_join(panel %>% select(gene, category), by = "gene") %>%
+  arrange(adj.P.Val) %>%
+  transmute(Gene = gene, Category = category,
+            logFC = round(logFC, 3),
+            `Ave expression` = round(AveExpr, 2),
+            `Adj. P` = signif(adj.P.Val, 2),
+            `FDR < 0.05` = if_else(adj.P.Val < 0.05, "✓", "")) %>%
+  knitr::kable(caption = "Paired differential expression of the 32 Th17 genes") %>%
+  kableExtra::kable_styling(full_width = FALSE, position = "left") %>%
+  kableExtra::scroll_box(height = "480px")
+```
+
+### Volcano plot (paired)
+
+**What you are looking at.** Each dot is one of the 32 Th17 genes. The
+x-axis is the log2 fold change: how much higher (right of 0) or lower (left of
+0) the gene is in tumour than in the *same patient's* normal tissue. The
+y-axis is statistical evidence — the further up a dot sits, the less likely
+such a big difference is due to chance. Genes past the dashed line
+(FDR < 0.05) are coloured red (higher in tumour) or blue (higher in normal);
+grey dots we cannot call.
+
+**How to read it.** Top-left = strongly down in tumour and reliable; top-right
+= strongly up in tumour and reliable; middle = no real difference. The gene
+names are printed for the eight most significant genes. In this plot the
+action is clearly on the left: several chemokines are *down* in tumour, and
+the furthest left of all is `CXCL2`.
+
+```{r fig-paired-volcano, fig.cap="Volcano plot of the 32 Th17 genes, paired tumour-vs-normal test. Red = higher in tumour, blue = higher in normal, dashed line at FDR 0.05.", fig.height=5.5}
+res_paired <- res_paired %>%
+  mutate(
+    dir = case_when(
+      adj.P.Val < 0.05 & logFC > 0 ~ "Higher in tumor",
+      adj.P.Val < 0.05 & logFC < 0 ~ "Higher in normal",
+      TRUE ~ "Not significant"
+    ),
+    dir = factor(dir, levels = c("Higher in tumor", "Higher in normal", "Not significant"))
+  )
+
+top8 <- res_paired %>% arrange(adj.P.Val) %>% head(8)
+
+ggplot(res_paired, aes(x = logFC, y = -log10(P.Value), color = dir)) +
+  geom_hline(yintercept = -log10(0.05), linetype = "dashed", alpha = 0.5) +
+  geom_vline(xintercept = 0, linetype = "dashed", alpha = 0.4) +
+  geom_point(size = 2.6, alpha = 0.85) +
+  geom_text(data = top8, aes(label = gene), color = "black",
+            size = 3, nudge_y = 0.3, check_overlap = TRUE) +
+  scale_color_manual(values = c("Higher in tumor" = "#E64B35",
+                                "Higher in normal" = "#3C5488",
+                                "Not significant" = "grey70")) +
+  labs(x = "log2 fold change (tumor / normal)",
+       y = "-log10 p-value", color = NULL) +
+  theme_bw(base_size = 13) +
+  theme(legend.position = "bottom")
+```
+
+### Heatmap of the 32 Th17 genes (paired samples)
+
+**What you are looking at.** Each row is one gene, each column is one sample.
+Colour shows expression: blue = below average, red = above average (the scale
+is a z-score, i.e. how many standard deviations a sample sits from the gene's
+average). Columns are grouped normal (blue bar) then tumour (red bar), and the
+second bar shows which cohort the sample came from.
+
+**How to read it.** If a row is redder on the tumour side than the normal
+side, that gene is higher in tumours. Look for rows that change colour
+cleanly when you cross from the normal block into the tumour block — those are
+the paired-test significant genes from the table above. A row that is red on
+*both* sides is a gene that is just highly expressed everywhere (but not
+differentially expressed). The cohort bar is there to catch the sample-set
+effect: if colour followed cohort rather than tissue, that would be a red
+flag.
+
+```{r fig-paired-heatmap, fig.cap="Heatmap of z-scored expression of the 32 Th17 genes across the 92 paired samples. Columns are normal vs tumour, annotated by cohort.", fig.height=8}
+z <- t(scale(t(Xp)))                       # z-score each gene across samples
+
+# order columns: normal then tumor, then cohort
+col_order <- order(paired_meta$tissue, paired_meta$cohort, paired_meta$sample_number)
+z <- z[, col_order]
+annot <- data.frame(
+  Tissue = paired_meta$tissue[col_order],
+  Cohort  = paired_meta$cohort[col_order],
+  row.names = paired_meta$sample_id[col_order]
+)
+ann_colors <- list(
+  Tissue = c(normal = "#3C5488", tumor = "#E64B35"),
+  Cohort = c("Kenya set2" = "#00A087", "Kijabe set1" = "#F39B7F")
+)
+
+pheatmap(z,
+         annotation_col = annot,
+         annotation_colors = ann_colors,
+         cluster_cols = FALSE,
+         show_colnames = FALSE,
+         color = colorRampPalette(c("#3C5488", "white", "#E64B35"))(100),
+         main = "Th17 genes (z-scored) across paired samples",
+         fontsize = 9)
+```
+
+---
+
+## Part B — Unpaired analysis (all 96 samples)
+
+For completeness (and because some reports ask for it), the same 32 genes are tested
+with all samples pooled, adjusting the model for **cohort** (the two sample sets).
+This is *not* the paired comparison — it has more samples but less control for
+between‑patient differences.
+
+```{r unpaired-de}
+all_meta <- study %>%
+  arrange(cohort, sample_number) %>%
+  mutate(cohort = factor(cohort), tissue = factor(tissue, levels = c("normal", "tumor")))
+
+Xu <- th17[, all_meta$sample_id, drop = FALSE]
+stopifnot(all(colnames(Xu) == all_meta$sample_id))
+
+design_unpaired <- model.matrix(~ cohort + tissue, data = all_meta)
+fit_unpaired <- lmFit(Xu, design_unpaired)
+fit_unpaired <- eBayes(fit_unpaired, trend = TRUE)
+
+res_unpaired <- topTable(fit_unpaired, coef = "tissuetumor",
+                         number = Inf, sort.by = "none")
+res_unpaired$gene <- rownames(res_unpaired)
+
+sig_unpaired <- res_unpaired %>% filter(adj.P.Val < 0.05)
+cat("Significant Th17 genes (unpaired, FDR < 0.05):", nrow(sig_unpaired),
+    "of", nrow(res_unpaired), "\n")
+```
+
+### Paired vs unpaired — do they agree?
+
+**What you are looking at.** Each dot is one gene plotted twice: its tumour
+vs normal log fold change as estimated by the paired test (x-axis) and by the
+unpaired test (y-axis). The dashed diagonal is the line of perfect agreement —
+a gene that both tests agree on sits on it.
+
+**How to read it.** Dots close to the diagonal = the two analyses tell the
+same story, which should reassure you the pairing wasn't distorting anything.
+Dots pulled toward zero on the unpaired axis are genes whose tumour-vs-normal
+difference only becomes clear once you compare *within* patients — exactly the
+noise the paired design is designed to remove. The correlation printed in the
+title is a one-number summary: r close to 1 = strong agreement.
+
+```{r fig-paired-vs-unpaired, fig.cap="Agreement between the paired and unpaired log2 fold-changes for the 32 Th17 genes. Points near the diagonal agree.", fig.height=5}
+both <- inner_join(
+  res_paired   %>% select(gene, paired_logFC = logFC, paired_p = adj.P.Val),
+  res_unpaired %>% select(gene, unpaired_logFC = logFC, unpaired_p = adj.P.Val),
+  by = "gene"
+)
+r_cor <- round(cor(both$paired_logFC, both$unpaired_logFC), 2)
+
+both %>%
+  ggplot(aes(x = paired_logFC, y = unpaired_logFC)) +
+  geom_abline(slope = 1, intercept = 0, color = "grey60", linetype = "dashed") +
+  geom_smooth(method = "lm", se = FALSE, color = "grey50", linewidth = 0.6) +
+  geom_point(size = 2.6, alpha = 0.8, color = "#3C5488") +
+  labs(x = "logFC (paired)", y = "logFC (unpaired)",
+       title = paste0("Paired vs unpaired logFC (r = ", r_cor, ")")) +
+  theme_bw(base_size = 13)
+```
+
+---
+
+## Part C — Focus on cytokines and chemokines (Objective 2)
+
+Objective 2 zooms in on the **cytokines and chemokines**. Because the classic Th17
+cytokines (`IL17A`, `IL22`, …) are absent from the matrix (see Step 1), the measurable
+set here is the **chemokines** plus the pleiotropic cytokines `TNF` and `IL10`, and
+the chemokine receptors `CCR4`/`CCR6`.
+
+```{r cyto-chem-de}
+cytochem <- panel %>%
+  filter(category %in% c("Cytokine", "Cytokine (pleiotropic)", "Chemokine")) %>%
+  pull(gene)
+
+res_paired %>%
+  filter(gene %in% cytochem) %>%
+  arrange(adj.P.Val) %>%
+  transmute(Gene = gene,
+            `Role` = panel$category[match(gene, panel$gene)],
+            logFC = round(logFC, 3),
+            `Adj. P` = signif(adj.P.Val, 2),
+            Direction = case_when(
+              adj.P.Val < 0.05 & logFC > 0 ~ "↑ in tumor",
+              adj.P.Val < 0.05 & logFC < 0 ~ "↓ in tumor",
+              TRUE ~ "n.s."
+            )) %>%
+  knitr::kable(caption = "Differentially expressed Th17 cytokines/chemokines (paired)") %>%
+  kableExtra::kable_styling(full_width = FALSE, position = "left")
+```
+
+```{r fig-cytochem-box, fig.cap="Expression (log2) of the six most significant cytokines/chemokines in paired tumour vs adjacent normal tissue.", fig.height=6}
+
+top_cc <- res_paired %>%
+  filter(gene %in% cytochem) %>%
+  arrange(adj.P.Val) %>%
+  head(6) %>% pull(gene)
+
+plot_df <- Xp[top_cc, , drop = FALSE] %>%
+  t() %>% as.data.frame() %>%
+  rownames_to_column("sample_id") %>%
+  left_join(paired_meta %>% select(sample_id, tissue), by = "sample_id") %>%
+  pivot_longer(all_of(top_cc), names_to = "gene", values_to = "expr") %>%
+  mutate(gene = factor(gene, levels = top_cc))
+
+ggplot(plot_df, aes(x = tissue, y = expr, fill = tissue)) +
+  geom_boxplot(width = 0.5, alpha = 0.6, outlier.shape = NA) +
+  geom_point(position = position_jitter(width = 0.12), size = 0.8, alpha = 0.5) +
+  facet_wrap(~ gene, scales = "free_y", ncol = 3) +
+  scale_fill_manual(values = c(normal = "#3C5488", tumor = "#E64B35"), guide = "none") +
+  labs(x = NULL, y = "Expression (log2)") +
+  theme_bw(base_size = 13)
+```
+
+**What you are looking at.** One small panel per gene: the six cytokines and
+chemokines with the strongest paired evidence. In each panel, the x-axis is
+the tissue (normal or tumour), the y-axis is expression in log2, each dot is
+one sample, and the box shows the middle 50% of samples with a line at the
+median.
+
+**How to read it.** Compare the two boxes: if the tumour box sits lower than
+the normal box, that gene is down in tumours — and because these are *paired*
+samples, the comparison is within each patient, not between different people.
+The dots let you spot individual patients that don't follow the group
+pattern. This figure is the visual counterpart of the cytokine/chemokine
+table just above it: the genes shown here are its top six rows.
+
+---
+
+## Save the results
+
+```{r save}
+res_paired %>%
+  left_join(panel %>% select(gene, category), by = "gene") %>%
+  write_csv(here::here("my_study/tables/th17_de_paired.csv"))
+
+res_unpaired %>%
+  left_join(panel %>% select(gene, category), by = "gene") %>%
+  write_csv(here::here("my_study/tables/th17_de_unpaired.csv"))
+
+cat("Saved th17_de_paired.csv and th17_de_unpaired.csv\n")
+```
+
+---
+
+## How to check my work
+
+- **Paired samples:** `nrow(paired_meta)` must be **92** (46 pairs × 2) and
+  `ncol(Xp)` must be **92**.
+- **Numbers:** paired significant genes `r nrow(sig_paired)`; unpaired
+  `r nrow(sig_unpaired)`.
+- **Top paired gene** is `r res_paired$gene[which.min(res_paired$adj.P.Val)]` with
+  logFC `r round(res_paired$logFC[which.min(res_paired$adj.P.Val)], 2)` — a large
+  negative value means that chemokine is strongly *down* in tumour.
+
+---
+
+## Choices made
+
+1. **Method: limma with `eBayes(trend = TRUE)`** — appropriate because the data are
+   already log2‑transformed (no `voom`). *Alternative:* `voom` (wrong here — would
+   double‑log the data).
+
+2. **Paired design `~ patient + tissue`** — patient as the blocking factor, so the
+   `tissuetumor` coefficient is the within‑patient tumour‑vs‑normal difference.
+   *Alternative:* unpaired `~ cohort + tissue` (reported here for comparison).
+
+3. **Samples:** paired test on the 46 complete pairs (92 samples); the 4 unpaired
+   samples are excluded from the paired test but included in the unpaired test.
+   *Alternative:* drop unpaired samples everywhere.
+
+4. **Gene set:** the 32 Th17‑panel genes present in the matrix (the 7 hallmark
+   cytokines and `IL23R` could not be included — they are absent from the delivered
+   matrix, see Step 1).
+
+5. **Significance threshold:** FDR < 0.05 (no fold‑change cutoff, because the panel
+   is small and preselected). *Alternative:* also require |logFC| > 1.
+
+6. **Heatmap:** genes z‑scored across samples and column‑ordered normal→tumour, with
+   clustering of genes only. *Alternative:* cluster both axes.

@@ -1,0 +1,97 @@
+sample_id,sample_number,cohort,tissue,patient,pair_id,age,diagnosis,grade,stage_raw,er,pr,her2,lvi,percent_tumor,specimen_type,t_stage,node_status
+1_247,247,Kenya set2,tumor,AKU093,AKU093,25,IDC,Grade 2,pT2(sp)N0,Negative,Negative,Negative,Not identified,50,Lumpectomy,T2,N0 (node negative)
+2_248,248,Kenya set2,tumor,AKU095,AKU095,72,IDC,Grade 3,"pT3, pN0",Negative,Negative,Negative,Not identified,20,MRM,T3,N0 (node negative)
+3_249,249,Kenya set2,tumor,AKU096,AKU096,41,IDC,Grade 1,pT2pN20,Positive,Positive,Negative,Present,100,Lumpectomy,T2,N+ (node positive)
+4_250,250,Kenya set2,tumor,AKU100,NA,75,IDC,Grade 3,"pT2, pN1a",Positive,Positive,Negative,Not identified,100,Lumpectomy,T2,N+ (node positive)
+5_251,251,Kenya set2,tumor,AKU101,AKU101,58,IDC,Grade 3,"pT2, pN1a",Negative,Negative,Positive,Present,80,MRM,T2,N+ (node positive)
+6_252,252,Kenya set2,tumor,AKU103,AKU103,64,IDC,Grade 1,"pT2, (sn)pN0",Positive,Positive,Negative,Not identified,80,MRM,T2,N0 (node negative)
+7_253,253,Kenya set2,tumor,AKU105,NA,41,IDC,Grade 1,"pT2, pN0",Positive,Positive,Negative,Not identified,100,BCT,T2,N0 (node negative)
+8_254,254,Kenya set2,tumor,AKU106,AKU106,48,IDC,Grade 1,"pT2, pN0",Positive,Positive,Positive,Not identified,100,Lumpectomy,T2,N0 (node negative)
+9_256,256,Kenya set2,tumor,AKU109,NA,52,IDC,Grade 3,"pT3, pN1a",Positive,Positive,Negative,Present,100,Lumpectomy,T3,N+ (node positive)
+11_259,259,Kenya set2,tumor,AKU116,AKU116,40,IDC,Grade 2,"pT2, pN1",Positive,Positive,Negative,Present,30,Lumpectomy,T2,N+ (node positive)
+12_260,260,Kenya set2,tumor,AKU118,AKU118,70,IDC,Grade 2,"pT2, p(sn)N0",Positive,Positive,Negative,Not identified,100,Lumpectomy,T2,N0 (node negative)
+13_261,261,Kenya set2,tumor,AKU121,AKU121,63,IDC,Grade 2,"pT2, Pn0",Positive,Positive,Negative,Present,100,MRM,T2,N0 (node negative)
+14_262,262,Kenya set2,tumor,AKU122,AKU122,50,IDC,Grade 2,"pT2, (sn)pN0",Positive,Positive,Negative,Not identified,40,BCT,T2,N0 (node negative)
+15_265,265,Kenya set2,tumor,AKU134,AKU134,48,IDC,Grade 2,"pT2, pN0",Negative,Negative,Negative,Not identified,100,Lumpectomy,T2,N0 (node negative)
+16_266,266,Kenya set2,tumor,AKU140,AKU140,57,PDCIS,Grade 1,N/D,Positive,Positive,NA,Not identified,100,MRM,NA,NA
+17_268,268,Kenya set2,tumor,AKU149,AKU149,54,IDC,Grade 2,"pT1c, pN1a",Positive,Negative,Negative,Present,100,BCT,T1,N+ (node positive)
+18_269,269,Kenya set2,tumor,AKU152,AKU152,44,IDC,Grade 2,N/D,Positive,Positive,Negative,Not identified,100,BCT,NA,NA
+19_270,270,Kenya set2,tumor,AKU157,AKU157,59,IDC,Grade 2,"pT2, (sn)pN0",Negative,Negative,Negative,Present,100,Lumpectomy,T2,N0 (node negative)
+20_271,271,Kenya set2,tumor,AKU217,AKU217,38,IDC,Grade 3,"pT2, pN0",Positive,Positive,Positive,Present,40,MRM,T2,N0 (node negative)
+21_272,272,Kenya set2,tumor,AKU219,AKU219,31,IDC,Grade 2,pT3pN1a,Positive,Positive,Negative,Present,60,MRM,T3,N+ (node positive)
+22_273,273,Kenya set2,tumor,AKU218,AKU218,56,IDC,Grade 3,"pT1c, pN0",Positive,Negative,Negative,Not identified,100,MRM,T1,N0 (node negative)
+23_274,274,Kenya set2,tumor,AKU220,AKU220,68,IDC,Grade 1,"pT2, pN0",Positive,NA,Negative,Present,50,BCT,T2,N0 (node negative)
+24_275,275,Kenya set2,tumor,KAIC074,KAIC074,41,IDC,Grade 3,"pT2, N0",NA,NA,NA,Present,100,MRM,T2,N0 (node negative)
+25_276,276,Kenya set2,tumor,KAIC075,KAIC075,60,IDC,Grade 2,ypT2N1a,Positive,Positive,Negative,Present,50,MRM,T2,N+ (node positive)
+26_277,277,Kenya set2,tumor,KAIC076,KAIC076,48,IDC,Grade 3,no staging CB,Negative,Negative,Negative,Present,100,cores,NA,NA
+27_278,278,Kenya set2,tumor,KAIC077,KAIC077,61,IDC,Grade 2,pT2N3a,Positive,Positive,Negative,Present,60,MRM,T2,N+ (node positive)
+28_279,279,Kenya set2,tumor,KAIC081,KAIC081,59,IDC,Grade 2,pT1cpN1c,NA,NA,NA,Present,90,BCT,T1,N+ (node positive)
+29_280,280,Kenya set2,normal,AKU093,AKU093,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA
+30_281,281,Kenya set2,normal,AKU095,AKU095,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA
+31_282,282,Kenya set2,normal,AKU096,AKU096,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA
+33_284,284,Kenya set2,normal,AKU101,AKU101,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA
+34_285,285,Kenya set2,normal,AKU103,AKU103,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA
+36_287,287,Kenya set2,normal,AKU106,AKU106,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA
+38_290,290,Kenya set2,normal,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA
+39_291,291,Kenya set2,normal,AKU116,AKU116,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA
+40_292,292,Kenya set2,normal,AKU118,AKU118,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA
+41_293,293,Kenya set2,normal,AKU121,AKU121,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA
+42_294,294,Kenya set2,normal,AKU122,AKU122,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA
+43_297,297,Kenya set2,normal,AKU134,AKU134,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA
+44_298,298,Kenya set2,normal,AKU140,AKU140,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA
+45_300,300,Kenya set2,normal,AKU149,AKU149,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA
+46_301,301,Kenya set2,normal,AKU152,AKU152,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA
+47_302,302,Kenya set2,normal,AKU157,AKU157,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA
+48_303,303,Kenya set2,normal,AKU217,AKU217,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA
+49_304,304,Kenya set2,normal,AKU218,AKU218,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA
+50_305,305,Kenya set2,normal,AKU219,AKU219,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA
+51_306,306,Kenya set2,normal,AKU220,AKU220,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA
+52_307,307,Kenya set2,normal,KAIC074,KAIC074,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA
+53_308,308,Kenya set2,normal,KAIC075,KAIC075,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA
+54_309,309,Kenya set2,normal,KAIC076,KAIC076,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA
+55_310,310,Kenya set2,normal,KAIC077,KAIC077,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA
+56_311,311,Kenya set2,normal,KAIC081,KAIC081,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA
+1_Ambs_201,201,Kijabe set1,tumor,KAIC009,KAIC009,65,IDC,Grade 3,pT2N3aMx,Negative,Negative,Positive,Present,NA,Lumpectomy,T2,N+ (node positive)
+2_Ambs_202,202,Kijabe set1,normal,KAIC009,KAIC009,65,IDC,Grade 3,pT2N3aMx,Negative,Negative,Positive,Present,NA,Lumpectomy,T2,N+ (node positive)
+3_Ambs_203,203,Kijabe set1,tumor,KAIC010,KAIC010,30,IDC,Grade 3,pT3N3Mx,Negative,Negative,Positive,Present,NA,Mastectomy,T3,N+ (node positive)
+4_Ambs_204,204,Kijabe set1,normal,KAIC010,KAIC010,30,IDC,Grade 3,pT3N3Mx,Negative,Negative,Positive,Present,NA,Mastectomy,T3,N+ (node positive)
+5_Ambs_205,205,Kijabe set1,tumor,KAIC012,KAIC012,51,IDC,Grade 3,pT3N3Mx,Positive,Negative,Positive,Present,NA,Mastectomy,T3,N+ (node positive)
+6_Ambs_206,206,Kijabe set1,normal,KAIC012,KAIC012,51,IDC,Grade 3,pT3N3Mx,Positive,Negative,Positive,Present,NA,Mastectomy,T3,N+ (node positive)
+7_Ambs_207,207,Kijabe set1,tumor,KAIC014,KAIC014,72,IDC,Grade 2,pT2N0Mx,Positive,Positive,Negative,Present,NA,Mastectomy,T2,N0 (node negative)
+8_Ambs_208,208,Kijabe set1,normal,KAIC014,KAIC014,72,IDC,Grade 2,pT2N0Mx,Positive,Positive,Negative,Present,NA,Mastectomy,T2,N0 (node negative)
+9_Ambs_209,209,Kijabe set1,tumor,KAIC016,KAIC016,66,IDC,Grade 3,NA,Positive,Negative,Negative,Present,NA,Lumpectomy,NA,NA
+10_Ambs_210,210,Kijabe set1,normal,KAIC016,KAIC016,66,IDC,Grade 3,NA,Positive,Negative,Negative,Present,NA,Lumpectomy,NA,NA
+13_Ambs_213,213,Kijabe set1,tumor,KAIC018,KAIC018,43,IDC,Grade 2,NA,Positive,Positive,Negative,NA,NA,Lumpectomy,NA,NA
+14_Ambs_214,214,Kijabe set1,normal,KAIC018,KAIC018,43,IDC,Grade 2,NA,Positive,Positive,Negative,NA,NA,Lumpectomy,NA,NA
+15_Ambs_215,215,Kijabe set1,tumor,KAIC023,KAIC023,44,IDC,Grade 3,pT3N3,Positive,Positive,Positive,Present,NA,MRM,T3,N+ (node positive)
+16_Ambs_216,216,Kijabe set1,normal,KAIC023,KAIC023,44,IDC,Grade 3,pT3N3,Positive,Positive,Positive,Present,NA,MRM,T3,N+ (node positive)
+17_Ambs_217,217,Kijabe set1,tumor,KAIC026,KAIC026,41,IDC,Grade 2,pT2N1,Positive,Positive,Positive,NA,NA,MRM,T2,N+ (node positive)
+18_Ambs_218,218,Kijabe set1,normal,KAIC026,KAIC026,41,IDC,Grade 2,pT2N1,Positive,Positive,Positive,NA,NA,MRM,T2,N+ (node positive)
+19_Ambs_219,219,Kijabe set1,tumor,KAIC027,KAIC027,36,IDC,Grade 2,pT3N2a,Positive,Positive,Positive,Present,NA,Mastectomy,T3,N+ (node positive)
+20_Ambs_220,220,Kijabe set1,normal,KAIC027,KAIC027,36,IDC,Grade 2,pT3N2a,Positive,Positive,Positive,Present,NA,Mastectomy,T3,N+ (node positive)
+21_Ambs_221,221,Kijabe set1,tumor,KAIC029,KAIC029,53,IDC,Grade 2,yT2N2a,Positive,Positive,Negative,NA,NA,Mastectomy,T2,N+ (node positive)
+22_Ambs_222,222,Kijabe set1,normal,KAIC029,KAIC029,53,IDC,Grade 2,yT2N2a,Positive,Positive,Negative,NA,NA,Mastectomy,T2,N+ (node positive)
+23_Ambs_223,223,Kijabe set1,tumor,KAIC030,KAIC030,58,IDC,Grade 3,MT2N0,Positive,Negative,Negative,Present,NA,Mastectomy,T2,N0 (node negative)
+24_Ambs_224,224,Kijabe set1,normal,KAIC030,KAIC030,58,IDC,Grade 3,MT2N0,Positive,Negative,Negative,Present,NA,Mastectomy,T2,N0 (node negative)
+25_Ambs_225,225,Kijabe set1,tumor,KAIC032,KAIC032,53,IDC,Grade 3,pT2N1a,Positive,Positive,Equivocal,Present,NA,Mastectomy,T2,N+ (node positive)
+26_Ambs_226,226,Kijabe set1,normal,KAIC032,KAIC032,53,IDC,Grade 3,pT2N1a,Positive,Positive,Equivocal,Present,NA,Mastectomy,T2,N+ (node positive)
+27_Ambs_227,227,Kijabe set1,tumor,KAIC033,KAIC033,60,IDC,Grade 2,pT2N1a,Positive,Positive,Negative,Present,NA,Mastectomy,T2,N+ (node positive)
+28_Ambs_228,228,Kijabe set1,normal,KAIC033,KAIC033,60,IDC,Grade 2,pT2N1a,Positive,Positive,Negative,Present,NA,Mastectomy,T2,N+ (node positive)
+29_Ambs_229,229,Kijabe set1,tumor,AKU040,AKU040,50,IDC,Grade 3,"pT2, pN0",Negative,Negative,Negative,Not identified,NA,MRM,T2,N0 (node negative)
+30_Ambs_230,230,Kijabe set1,normal,AKU040,AKU040,50,IDC,Grade 3,"pT2, pN0",Negative,Negative,Negative,Not identified,NA,MRM,T2,N0 (node negative)
+31_Ambs_231,231,Kijabe set1,tumor,AKU041,AKU041,40,IDC,Grade 3,"pT1c, pN0",Positive,Positive,Negative,Not identified,NA,Lumpectomy,T1,N0 (node negative)
+32_Ambs_232,232,Kijabe set1,normal,AKU041,AKU041,40,IDC,Grade 3,"pT1c, pN0",Positive,Positive,Negative,Not identified,NA,Lumpectomy,T1,N0 (node negative)
+33_Ambs_233,233,Kijabe set1,tumor,AKU066,AKU066,42,IDC,Grade 3,"pT2, pN0",Negative,Negative,Negative,Not identified,NA,Lumpectomy,T2,N0 (node negative)
+34_Ambs_234,234,Kijabe set1,normal,AKU066,AKU066,42,IDC,Grade 3,"pT2, pN0",Negative,Negative,Negative,Not identified,NA,Lumpectomy,T2,N0 (node negative)
+35_Ambs_235,235,Kijabe set1,tumor,AKU073,AKU073,42,IPC,Grade 3,NA,Positive,Positive,Negative,Not identified,NA,BCT,NA,NA
+36_Ambs_236,236,Kijabe set1,normal,AKU073,AKU073,42,IPC,Grade 3,NA,Positive,Positive,Negative,Not identified,NA,BCT,NA,NA
+37_Ambs_237,237,Kijabe set1,tumor,AKU076,AKU076,42,DCIS,Grade 3,"pT4b, pN2a",Positive,Negative,Negative,Present,NA,MRM,T4,N+ (node positive)
+38_Ambs_238_resent,238,Kijabe set1,normal,AKU076,AKU076,42,DCIS,Grade 3,"pT4b, pN2a",Positive,Negative,Negative,Present,NA,MRM,T4,N+ (node positive)
+39_Ambs_239,239,Kijabe set1,tumor,AKU082,AKU082,36,IDC,Grade 3,NA,Negative,Negative,Negative,Present,NA,BCT,NA,NA
+40_Ambs_240,240,Kijabe set1,normal,AKU082,AKU082,36,IDC,Grade 3,NA,Negative,Negative,Negative,Present,NA,BCT,NA,NA
+41_Ambs_241,241,Kijabe set1,tumor,AKU085,AKU085,38,IC,Grade 3,"pT2, pN1a",Negative,Negative,Positive,Present,NA,BCT,T2,N+ (node positive)
+42_Ambs_242,242,Kijabe set1,normal,AKU085,AKU085,38,IC,Grade 3,"pT2, pN1a",Negative,Negative,Positive,Present,NA,BCT,T2,N+ (node positive)
+43_Ambs_243,243,Kijabe set1,tumor,AKU087,AKU087,62,DCIS,Grade 2,NA,Positive,Positive,Negative,Not identified,NA,Lumpectomy,NA,NA
+44_Ambs_244,244,Kijabe set1,normal,AKU087,AKU087,62,DCIS,Grade 2,NA,Positive,Positive,Negative,Not identified,NA,Lumpectomy,NA,NA
+45_Ambs_245,245,Kijabe set1,tumor,AKU089,AKU089,53,DCIS,Grade 3,"pT2, pN0",Positive,Positive,Negative,Present,NA,MRM,T2,N0 (node negative)
+46_Ambs_246,246,Kijabe set1,normal,AKU089,AKU089,53,DCIS,Grade 3,"pT2, pN0",Positive,Positive,Negative,Present,NA,MRM,T2,N0 (node negative)

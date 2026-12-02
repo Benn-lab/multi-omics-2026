@@ -1,0 +1,463 @@
+---
+title: "Step 1 — Building the study table and Th17 gene panel"
+subtitle: "Foundation for Th17-associated analyses in Kenyan breast cancer"
+author: "Benn-lab"
+date: "`r Sys.Date()`"
+format: html
+toc: true
+toc-depth: 2
+toc-location: left
+fig-width: 8
+fig-height: 6
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  warning = FALSE,
+  message = FALSE,
+  fig.width = 8,
+  fig.height = 6
+)
+
+library(tidyverse)
+library(readr)
+library(stringr)
+library(ggsci)
+library(patchwork)
+library(gtsummary)
+library(kableExtra)
+```
+
+## What this notebook does
+
+Every analysis that follows (paired differential expression, Th17 scoring, clinical
+associations) needs to know, for **each of the 96 RNA‑seq samples**:
+
+1. which **cohort** it came from,
+2. whether it is **tumor or adjacent normal** tissue,
+3. which **patient** it belongs to,
+4. which **tumor–normal pair** it forms (when the same patient has both),
+5. its **clinicopathological features** (age, grade, stage, ER/PR/HER2, …).
+
+That information is currently scattered across **three spreadsheets that use three
+different sample‑ID systems**. This notebook joins them all onto the one key that
+matters downstream: the **column names of the count matrix** (e.g. `1_247`,
+`13_Ambs_213`).
+
+> **The join key is the trailing number.** Every count‑matrix column ends in a
+> number (the *sample number*). Set‑1 samples are numbered **201–246**, set‑2
+> samples are numbered **247–311**. These ranges never overlap, so the trailing
+> number uniquely identifies a sample across the whole study.
+
+---
+
+## The three source files and how they join
+
+| File | What it contains | ID system it uses |
+|---|---|---|
+| `normal_vs_tumor_normalized_counts.txt` | The expression matrix (96 samples) | column name, e.g. `1_247`, `13_Ambs_213` |
+| `CS034879_RNAseq_Kenya_set2_data.xlsx` | Set‑2 tissue, pairs (`Sheet2`), clinical (`Sheet1`), patient IDs (`Sheet4`) | sample number `247–311` |
+| `Kijabe-…-set1_data.xlsx` | Set‑1 tissue + patient (`Sample COdes`), clinical (`Pathology`) | sample number `201–246` |
+
+A plain‑language summary of the joins:
+
+- **Set‑2 tissue + clinical** come from `Sheet1` (one row per set‑2 sample, joined
+  on its sample number).
+- **Set‑2 matched pairs** come from `Sheet2` (24 rows; each lists a tumour sample
+  number and the matching normal sample number from the *same patient*, e.g.
+  `AKU093` tumour `247` ↔ normal `280`).
+- **Set‑2 patient IDs for the few unpaired tumours** come from `Sheet4`
+  (`NCI Sample ID` → `Kenyan BC Cohort ID`).
+- **Set‑1 tissue + patient** come from `Sample COdes` (`tube label` like
+  `KAIC009 FT11` → patient `KAIC009`, tissue `tumor`).
+- **Set‑1 clinical** comes from `Pathology`, joined to the rest on the patient ID.
+
+All of this is bundled into one reusable function so the next notebooks always load
+the exact same table.
+
+```{r build}
+# Helper we just wrote: R/build_study_table.R
+source(here::here("R/build_study_table.R"))
+
+built <- build_study_table()
+study <- built$study
+pairs <- built$pairs
+```
+
+---
+
+## The study table
+
+`study` has **one row per sample**. This is the master table we will reuse everywhere.
+
+```{r show-table}
+study
+```
+
+**Columns explained:**
+
+- `sample_id` — the count‑matrix column name (the key everything joins on).
+- `sample_number` — the trailing number (the universal join key above).
+- `cohort` — which study the sample came from.
+- `tissue` — tumor vs adjacent normal.
+- `patient` — the patient ID (e.g. `AKU093`).
+- `pair_id` — the patient ID again, but only for samples that are part of a
+  **complete tumor–normal pair** (a patient with *both* tissues sequenced).
+- `age`, `diagnosis`, `grade`, `stage_raw`, `er`, `pr`, `her2`, `lvi`,
+  `percent_tumor`, `specimen_type` — clinicopathological features.
+
+---
+
+## Sample accounting
+
+This is the set of numbers you should be able to reproduce **by hand** if you want
+to verify my work.
+
+```{r accounting}
+n_total <- nrow(study)
+n_pairs <- nrow(pairs)
+n_tumor <- sum(study$tissue == "tumor")
+n_normal <- sum(study$tissue == "normal")
+n_unpaired <- sum(is.na(study$pair_id))
+
+cat("Total RNA-seq samples:", n_total, "\n")
+cat("  tumor:", n_tumor, " | normal:", n_normal, "\n")
+cat("Matched tumor-normal pairs:", n_pairs, "\n")
+cat("Samples NOT in a pair (unpaired):", n_unpaired, "\n")
+```
+
+```{r cohort-tissue-table}
+study %>%
+  count(cohort, tissue) %>%
+  pivot_wider(names_from = tissue, values_from = n, values_fill = 0) %>%
+  mutate(total = tumor + normal) %>%
+  kableExtra::kable(
+    col.names = c("Cohort", "Tumor", "Normal", "Total"),
+    caption = "Samples by cohort and tissue"
+  ) %>%
+  kableExtra::kable_styling(full_width = FALSE, position = "left")
+```
+
+```{r fig-composition, fig.cap="Composition of the study: samples by cohort and tissue, with matched pairs annotated.", fig.height=4.5}
+library(ggsci)
+
+study %>%
+  count(cohort, tissue, paired = !is.na(pair_id)) %>%
+  ggplot(aes(x = cohort, y = n, fill = tissue)) +
+  geom_col(position = position_dodge(width = 0.85), width = 0.7) +
+  geom_text(aes(label = n),
+            position = position_dodge(width = 0.85),
+            vjust = -0.3, size = 4) +
+  scale_fill_npg(labels = c("Adjacent normal", "Tumor")) +
+  labs(x = NULL, y = "Number of samples") +
+  theme_bw(base_size = 13) +
+  theme(legend.position = "bottom", legend.title = element_blank()) +
+  coord_cartesian(ylim = c(0, 30))
+```
+
+**Reading this figure:** Kenya set‑2 has 27 tumour + 25 normal = 52 samples;
+Kijabe set‑1 has 22 tumour + 22 normal = 44 samples. Total 96.
+
+---
+
+## Which samples are unpaired?
+
+Four samples have no matched partner. They stay in the study for the *unpaired*
+analyses but must be excluded from any *paired* test.
+
+```{r unpaired}
+study %>%
+  filter(is.na(pair_id)) %>%
+  select(sample_id, cohort, tissue, patient) %>%
+  knitr::kable(caption = "The 4 samples without a matched tumor-normal partner")
+```
+
+---
+
+## Table 1 — clinicopathological characteristics of the tumours
+
+For a thesis, this is your **"Table 1"**: a summary of the tumours' clinical
+features, split by cohort. Only the 49 tumour samples are summarised.
+
+First, two clean variables derived from the free‑text stage string (done here, not
+silently hidden in the helper, so you can audit the rule):
+
+```{r derive-stage}
+study <- study %>%
+  mutate(
+    # Tumor size: the first "T1"–"T4" in the string
+    t_stage = str_to_upper(str_extract(stage_raw, "[Tt][1-4]")),
+    # Node involvement: N0 vs N1–N3
+    node_status = case_when(
+      is.na(stage_raw) | grepl("N/D|no staging", stage_raw, ignore.case = TRUE) ~ NA_character_,
+      grepl("N[123]", stage_raw, ignore.case = TRUE) ~ "N+ (node positive)",
+      grepl("N0", stage_raw, ignore.case = TRUE)     ~ "N0 (node negative)",
+      TRUE ~ NA_character_
+    )
+  )
+```
+
+```{r table1}
+library(gtsummary)
+
+tumors <- study %>% filter(tissue == "tumor")
+
+table1 <- tumors %>%
+  select(cohort, age, diagnosis, grade, t_stage, node_status,
+         er, pr, her2, lvi, percent_tumor) %>%
+  mutate(
+    age = as.numeric(age),
+    t_stage = factor(t_stage, levels = paste0("T", 1:4)),
+    node_status = factor(node_status),
+    er = factor(er, levels = c("Negative", "Positive")),
+    pr = factor(pr, levels = c("Negative", "Positive")),
+    her2 = factor(her2, levels = c("Negative", "Positive", "Equivocal")),
+    lvi = factor(lvi)
+  ) %>%
+  tbl_summary(
+    by = cohort,
+    label = list(
+      age ~ "Age (years)",
+      diagnosis ~ "Diagnosis",
+      grade ~ "Grade",
+      t_stage ~ "Tumour size (T)",
+      node_status ~ "Node status",
+      er ~ "ER status",
+      pr ~ "PR status",
+      her2 ~ "HER2 status",
+      lvi ~ "Lymphovascular invasion (LVI)",
+      percent_tumor ~ "Tumour cellularity (%)"
+    ),
+    missing = "no",
+    statistic = list(
+      all_continuous() ~ "{median} ({p25}–{p75})",
+      all_categorical() ~ "{n} ({p}%)"
+    )
+  ) %>%
+  add_overall() %>%
+  modify_header(label = "**Characteristic**") %>%
+  bold_labels()
+
+table1
+```
+
+> **Note on `percent_tumor`:** this variable is available only for set‑2 (the
+> `Pathology` sheet of set‑1 does not record it), so only 27 values appear.
+>
+> **Note on derived stage:** `t_stage` and `node_status` are parsed from the
+> free‑text `stage_raw` field. Five tumours have no stage recorded. One entry
+> (`pT2pN20`) is ambiguous and is treated as node‑positive by the rule above —
+> flag it if that sample matters to you.
+
+---
+
+## Descriptive clinical plots
+
+```{r fig-clinical-panel, fig.cap="Clinicopathological features of the 49 tumours by cohort: grade, tumour size (T), hormone-receptor (HR) status and HER2 status.", fig.height=7}
+p1 <- tumors %>% filter(!is.na(grade)) %>% count(cohort, grade) %>%
+  group_by(cohort) %>% mutate(pct = n / sum(n)) %>% ungroup() %>%
+  ggplot(aes(x = grade, y = pct, fill = cohort)) +
+  geom_col(position = position_dodge(width = 0.8), width = 0.65) +
+  scale_y_continuous(labels = scales::percent) +
+  scale_fill_npg() +
+  labs(x = NULL, y = "Proportion", title = "Grade") +
+  theme_bw(base_size = 12) + theme(legend.position = "none")
+
+p2 <- tumors %>% filter(!is.na(t_stage)) %>% count(cohort, t_stage) %>%
+  group_by(cohort) %>% mutate(pct = n / sum(n)) %>% ungroup() %>%
+  ggplot(aes(x = t_stage, y = pct, fill = cohort)) +
+  geom_col(position = position_dodge(width = 0.8), width = 0.65) +
+  scale_y_continuous(labels = scales::percent) +
+  scale_fill_npg() +
+  labs(x = NULL, y = "Proportion", title = "Tumour size (T)") +
+  theme_bw(base_size = 12) + theme(legend.position = "none")
+
+hr <- tumors %>% mutate(HR = if_else(er == "Positive" | pr == "Positive",
+                                     "HR-positive", "HR-negative"),
+                        HR = factor(HR, levels = c("HR-negative", "HR-positive")))
+p3 <- hr %>% filter(!is.na(HR)) %>% count(cohort, HR) %>%
+  group_by(cohort) %>% mutate(pct = n / sum(n)) %>% ungroup() %>%
+  ggplot(aes(x = HR, y = pct, fill = cohort)) +
+  geom_col(position = position_dodge(width = 0.8), width = 0.65) +
+  scale_y_continuous(labels = scales::percent) +
+  scale_fill_npg() +
+  labs(x = NULL, y = "Proportion", title = "Hormone-receptor (HR) status") +
+  theme_bw(base_size = 12) + theme(legend.position = "none")
+
+p4 <- tumors %>% filter(!is.na(her2)) %>%
+  mutate(her2 = factor(her2, levels = c("Negative", "Equivocal", "Positive"))) %>%
+  count(cohort, her2) %>%
+  group_by(cohort) %>% mutate(pct = n / sum(n)) %>% ungroup() %>%
+  ggplot(aes(x = her2, y = pct, fill = cohort)) +
+  geom_col(position = position_dodge(width = 0.8), width = 0.65) +
+  scale_y_continuous(labels = scales::percent) +
+  scale_fill_npg() +
+  labs(x = NULL, y = "Proportion", title = "HER2 status") +
+  theme_bw(base_size = 12) + theme(legend.position = "none")
+
+library(patchwork)
+(p1 + p2) / (p3 + p4) +
+  plot_layout(guides = "collect") &
+  theme(legend.position = "bottom")
+```
+
+```{r fig-age-tumor, fig.cap="Distributions of age at diagnosis and tumour cellularity (set-2 only).", fig.height=4}
+q1 <- tumors %>% filter(!is.na(age)) %>%
+  ggplot(aes(x = age, fill = cohort)) +
+  geom_density(alpha = 0.5) +
+  scale_fill_npg() +
+  labs(x = "Age at diagnosis (years)", y = "Density", title = "Age") +
+  theme_bw(base_size = 12) + theme(legend.position = "none")
+
+q2 <- tumors %>% filter(!is.na(percent_tumor)) %>%
+  ggplot(aes(x = cohort, y = percent_tumor, fill = cohort)) +
+  geom_boxplot(width = 0.5, alpha = 0.6, outlier.shape = NA) +
+  geom_jitter(width = 0.08, height = 0, size = 1.8, alpha = 0.7) +
+  scale_fill_npg() +
+  labs(x = NULL, y = "Tumour cellularity (%)",
+       title = "Tumour cellularity (set-2 only)") +
+  theme_bw(base_size = 12) + theme(legend.position = "none")
+
+q1 + q2
+```
+
+---
+
+## The Th17 gene panel
+
+Your objectives centre on **Th17‑associated** genes. We need a fixed, defensible
+list before running any test, so here is a curated panel grouped by function,
+together with **which of these genes are actually present** in your expression
+matrix.
+
+```{r th17}
+panel <- th17_panel()
+
+# Which panel genes are in the expression matrix?
+source(here::here("R/load_my_study.R"))
+expr <- load_my_study()$genes
+panel <- panel %>% mutate(present = gene %in% rownames(expr))
+
+panel %>%
+  mutate(present = if_else(present, "✔ present", "✖ absent")) %>%
+  knitr::kable(caption = "Th17-associated panel: presence in the expression matrix") %>%
+  kableExtra::kable_styling(full_width = FALSE, position = "left") %>%
+  kableExtra::pack_rows("Transcription factors", 1, 8) %>%
+  kableExtra::pack_rows("Cytokines", 9, 16) %>%
+  kableExtra::pack_rows("Chemokines", 17, 26) %>%
+  kableExtra::pack_rows("Interleukin receptors", 27, 34) %>%
+  kableExtra::pack_rows("Chemokine receptors", 35, 36) %>%
+  kableExtra::pack_rows("Surface markers", 37, 39)
+```
+
+```{r fig-th17-coverage, fig.cap="Coverage of the Th17 panel in the expression matrix, by functional category.", fig.height=4}
+panel %>%
+  mutate(present = factor(present, levels = c(TRUE, FALSE),
+                          labels = c("In matrix", "Absent"))) %>%
+  count(category, present) %>%
+  ggplot(aes(x = fct_reorder(category, n, .fun = sum), y = n, fill = present)) +
+  geom_col() +
+  geom_text(aes(label = n), position = position_stack(vjust = 0.5), size = 4) +
+  scale_fill_manual(values = c("In matrix" = "#3C5488", "Absent" = "#E64B35")) +
+  coord_flip() +
+  labs(x = NULL, y = "Number of genes", fill = NULL) +
+  theme_bw(base_size = 13) +
+  theme(legend.position = "bottom")
+```
+
+```{r th17-missing}
+missing_genes <- panel$gene[!panel$present]
+cat("Panel genes (", nrow(panel), ") | present: ", sum(panel$present),
+    " | absent: ", sum(!panel$present), "\n", sep = "")
+cat("Absent gene symbols:", paste(missing_genes, collapse = ", "), "\n")
+```
+
+### ⚠️ An important finding about the Th17 cytokines
+
+**Seven panel genes are missing** from your expression matrix — and they are the
+*defining* Th17 cytokines plus its lineage receptor:
+
+- `IL17A`, `IL17F`, `IL21`, `IL22`, `IL26` — the Th17 effector cytokines,
+- `CSF2` (GM‑CSF),
+- `IL23R` — the IL‑23 receptor that maintains Th17 cells.
+
+What **is** present are the *receptors and downstream program*: `IL17RA`, `IL17RC`
+(the two chains of the IL‑17 receptor), `CCR6`, `CCR4`, `CCL20`, `RORC`, `STAT3`,
+`BATF`, `IRF4`, `AHR`, `IKZF3`, `MAF`, `NFKBIZ`, and the chemokines `CCL2/3/4/5`
+and `CXCL1/2/5/6/8`.
+
+**Why this almost certainly happened:** these cytokines are expressed at very low
+levels in bulk tissue (they come from a small number of infiltrating Th17 cells),
+so they are routinely dropped when a dataset is filtered to "genes with enough
+signal". Your file is *already normalized*, so this filtering has already been
+applied by whoever produced the file.
+
+**How to check this yourself:**
+
+```r
+grep("^IL17", rownames(expr), value = TRUE)   # you will see IL17RA/RC/... but NOT IL17A/F
+any(rownames(expr) == "IL26")                 # FALSE
+```
+
+**What this means for the thesis (three honest options):**
+
+1. **Best** — obtain the **unfiltered raw counts** from whoever generated the file.
+   If the raw counts still contain `IL17A`, `IL22`, etc., the whole panel becomes
+   measurable.
+2. **Workable** — analyse the **32 present Th17‑program genes** (transcription
+   factors, receptors, chemokines). This captures the tissue's *Th17 response*,
+   but cannot read the cytokines themselves.
+3. **Hybrid** — do both: report the receptor/chemokine program, and explicitly
+   state that `IL17A/F/21/22/26` could not be measured because they were absent
+   from the delivered (already‑filtered) matrix.
+
+This does **not** stop the next steps — it just means the "Th17 pathway activity"
+score will be built from the measurable program (option 2) rather than the cytokine
+transcripts, unless you can recover raw counts.
+
+---
+
+## Save the study table
+
+The master table is saved once, and every later notebook loads it (rather than
+re‑parsing the spreadsheets).
+
+```{r save}
+readr::write_csv(study, here::here("my_study/tables/study_table.csv"))
+readr::write_csv(pairs, here::here("my_study/tables/sample_pairs.csv"))
+cat("Saved my_study/tables/study_table.csv and sample_pairs.csv\n")
+```
+
+---
+
+## Choices made
+
+1. **Join key: trailing sample number** — the count‑matrix column suffix was used
+   as the universal key because the three spreadsheets each use a different ID
+   system but all share this number. *Alternative:* join on patient labels (messier,
+   and set‑2 patient IDs only exist for paired samples).
+
+2. **Set‑2 patient IDs from `Sheet4` (NCI Sample ID → Kenyan BC Cohort ID)** — used
+   to fill the 3 unpaired tumours. *Alternative:* leave unpaired tumours with no
+   patient ID.
+
+3. **Tissue source of truth** — `Sheet1` (`tissue` column) for set‑2 and
+   `Sample COdes` (`type`) for set‑1; these are the explicit tissue labels.
+   *Alternative:* infer tissue from the `FT`/`FN` suffix in the tube labels.
+
+4. **Only tumour samples in Table 1** — clinical features describe the tumours.
+   *Alternative:* include normal samples (they have no grade/stage/ER, so the table
+   would be mostly empty).
+
+5. **Stage parsed into T and N** — from the free‑text `stage_raw` field. This was
+   done transparently in the notebook (not hidden in a helper). *Alternative:* keep
+   the raw free‑text stage and derive categories later.
+
+6. **Curated Th17 panel (39 genes)** — a literature‑based starting list grouped by
+   function. *Alternative:* a single published signature gene set (e.g. from a
+   specific paper or MSigDB) — **recommended to finalise for the thesis.**
+
+7. **Th17 programme built from genes *present* in the matrix (32 of 39)** — the
+   seven missing genes are the hallmark cytokines and `IL23R`. *Alternative:* obtain
+   raw counts so the cytokines become measurable.

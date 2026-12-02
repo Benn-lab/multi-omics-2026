@@ -1,0 +1,50 @@
+sample_id,cohort,tissue,patient,pair_id,age,diagnosis,grade,t_stage,node_status,er,pr,her2,hr_status,lvi,percent_tumor,th17_ssgsea,th17_meanz
+1_247,Kenya set2,tumor,AKU093,AKU093,25,IDC,Grade 2,T2,N0,Negative,Negative,Negative,HR-negative,Not identified,50,-3812.4509118415135,-0.9943427465761272
+2_248,Kenya set2,tumor,AKU095,AKU095,72,IDC,Grade 3,T3,N0,Negative,Negative,Negative,HR-negative,Not identified,20,517.2325825050975,0.6114801852185475
+3_249,Kenya set2,tumor,AKU096,AKU096,41,IDC,Grade 1,T2,N+,Positive,Positive,Negative,HR-positive,Present,100,-3522.1797873352716,-0.9760004639980029
+4_250,Kenya set2,tumor,AKU100,NA,75,IDC,Grade 3,T2,N+,Positive,Positive,Negative,HR-positive,Not identified,100,-1738.1960272080669,-0.27600052359477634
+5_251,Kenya set2,tumor,AKU101,AKU101,58,IDC,Grade 3,T2,N+,Negative,Negative,Positive,HR-negative,Present,80,-906.175031248531,0.2630060579605474
+6_252,Kenya set2,tumor,AKU103,AKU103,64,IDC,Grade 1,T2,N0,Positive,Positive,Negative,HR-positive,Not identified,80,-944.5422324147294,0.152531827542885
+7_253,Kenya set2,tumor,AKU105,NA,41,IDC,Grade 1,T2,N0,Positive,Positive,Negative,HR-positive,Not identified,100,-3514.366153884175,-0.8735319569704346
+8_254,Kenya set2,tumor,AKU106,AKU106,48,IDC,Grade 1,T2,N0,Positive,Positive,Positive,HR-positive,Not identified,100,-1959.101090476548,-0.1446633422545824
+9_256,Kenya set2,tumor,AKU109,NA,52,IDC,Grade 3,T3,N+,Positive,Positive,Negative,HR-positive,Present,100,-1809.8020371972307,-0.2962447615091008
+11_259,Kenya set2,tumor,AKU116,AKU116,40,IDC,Grade 2,T2,N+,Positive,Positive,Negative,HR-positive,Present,30,16.751613048769286,0.41215820242225415
+12_260,Kenya set2,tumor,AKU118,AKU118,70,IDC,Grade 2,T2,N0,Positive,Positive,Negative,HR-positive,Not identified,100,-1524.406059649118,0.010364410057792366
+13_261,Kenya set2,tumor,AKU121,AKU121,63,IDC,Grade 2,T2,N0,Positive,Positive,Negative,HR-positive,Present,100,-3122.9805519797264,-0.7071126527092882
+14_262,Kenya set2,tumor,AKU122,AKU122,50,IDC,Grade 2,T2,N0,Positive,Positive,Negative,HR-positive,Not identified,40,-4058.35463757282,-1.0437465333582532
+15_265,Kenya set2,tumor,AKU134,AKU134,48,IDC,Grade 2,T2,N0,Negative,Negative,Negative,HR-negative,Not identified,100,1324.7318844501824,0.8485745883800985
+16_266,Kenya set2,tumor,AKU140,AKU140,57,PDCIS,Grade 1,NA,NA,Positive,Positive,NA,HR-positive,Not identified,100,-2190.416452577081,-0.3336976029261062
+17_268,Kenya set2,tumor,AKU149,AKU149,54,IDC,Grade 2,T1,N+,Positive,Negative,Negative,HR-positive,Present,100,-597.7597512156117,0.08206174167854861
+18_269,Kenya set2,tumor,AKU152,AKU152,44,IDC,Grade 2,NA,NA,Positive,Positive,Negative,HR-positive,Not identified,100,-278.46600413049964,0.3653943437114913
+19_270,Kenya set2,tumor,AKU157,AKU157,59,IDC,Grade 2,T2,N0,Negative,Negative,Negative,HR-negative,Present,100,1042.9342637277623,0.7709515889044705
+20_271,Kenya set2,tumor,AKU217,AKU217,38,IDC,Grade 3,T2,N0,Positive,Positive,Positive,HR-positive,Present,40,-1721.6568599327438,-0.31672301557080096
+21_272,Kenya set2,tumor,AKU219,AKU219,31,IDC,Grade 2,T3,N+,Positive,Positive,Negative,HR-positive,Present,60,-1616.7366923677127,-0.363501878126625
+22_273,Kenya set2,tumor,AKU218,AKU218,56,IDC,Grade 3,T1,N0,Positive,Negative,Negative,HR-positive,Not identified,100,2393.6281356860236,1.2306977278664837
+23_274,Kenya set2,tumor,AKU220,AKU220,68,IDC,Grade 1,T2,N0,Positive,NA,Negative,HR-positive,Present,50,-914.1870132347976,0.17204583441788873
+24_275,Kenya set2,tumor,KAIC074,KAIC074,41,IDC,Grade 3,T2,N0,NA,NA,NA,NA,Present,100,-1504.4890958716842,-0.15209290717958981
+25_276,Kenya set2,tumor,KAIC075,KAIC075,60,IDC,Grade 2,T2,N+,Positive,Positive,Negative,HR-positive,Present,50,-569.3485783600463,0.22241410769892075
+26_277,Kenya set2,tumor,KAIC076,KAIC076,48,IDC,Grade 3,NA,NA,Negative,Negative,Negative,HR-negative,Present,100,-5579.139062447739,-1.8158755371365647
+27_278,Kenya set2,tumor,KAIC077,KAIC077,61,IDC,Grade 2,T2,N+,Positive,Positive,Negative,HR-positive,Present,60,-1237.741830051611,0.04031310027288302
+28_279,Kenya set2,tumor,KAIC081,KAIC081,59,IDC,Grade 2,T1,N+,NA,NA,NA,NA,Present,90,-1570.168669739287,0.021005304584071908
+1_Ambs_201,Kijabe set1,tumor,KAIC009,KAIC009,65,IDC,Grade 3,T2,N+,Negative,Negative,Positive,HR-negative,Present,NA,-91.2221434099647,0.4375886766869143
+3_Ambs_203,Kijabe set1,tumor,KAIC010,KAIC010,30,IDC,Grade 3,T3,N+,Negative,Negative,Positive,HR-negative,Present,NA,-303.0748908174646,0.28806717880930405
+5_Ambs_205,Kijabe set1,tumor,KAIC012,KAIC012,51,IDC,Grade 3,T3,N+,Positive,Negative,Positive,HR-positive,Present,NA,-379.6630938397793,0.23867462339839457
+7_Ambs_207,Kijabe set1,tumor,KAIC014,KAIC014,72,IDC,Grade 2,T2,N0,Positive,Positive,Negative,HR-positive,Present,NA,-501.4849641225446,0.29700514982188236
+9_Ambs_209,Kijabe set1,tumor,KAIC016,KAIC016,66,IDC,Grade 3,NA,NA,Positive,Negative,Negative,HR-positive,Present,NA,-637.0904668660987,0.04849587322599586
+13_Ambs_213,Kijabe set1,tumor,KAIC018,KAIC018,43,IDC,Grade 2,NA,NA,Positive,Positive,Negative,HR-positive,NA,NA,-2026.811477484087,-0.416900698565201
+15_Ambs_215,Kijabe set1,tumor,KAIC023,KAIC023,44,IDC,Grade 3,T3,N+,Positive,Positive,Positive,HR-positive,Present,NA,-2755.986178699386,-0.7659770748598956
+17_Ambs_217,Kijabe set1,tumor,KAIC026,KAIC026,41,IDC,Grade 2,T2,N+,Positive,Positive,Positive,HR-positive,NA,NA,1170.1901746190633,0.7822677889675588
+19_Ambs_219,Kijabe set1,tumor,KAIC027,KAIC027,36,IDC,Grade 2,T3,N+,Positive,Positive,Positive,HR-positive,Present,NA,126.04499000699434,0.5195115499945319
+21_Ambs_221,Kijabe set1,tumor,KAIC029,KAIC029,53,IDC,Grade 2,T2,N+,Positive,Positive,Negative,HR-positive,NA,NA,-2566.1217878886855,-0.3872513008972432
+23_Ambs_223,Kijabe set1,tumor,KAIC030,KAIC030,58,IDC,Grade 3,T2,N0,Positive,Negative,Negative,HR-positive,Present,NA,-3666.6189001778966,-1.0021475277908016
+25_Ambs_225,Kijabe set1,tumor,KAIC032,KAIC032,53,IDC,Grade 3,T2,N+,Positive,Positive,Equivocal,HR-positive,Present,NA,-1573.5273337077178,0.0797737216862161
+27_Ambs_227,Kijabe set1,tumor,KAIC033,KAIC033,60,IDC,Grade 2,T2,N+,Positive,Positive,Negative,HR-positive,Present,NA,-843.0000309816696,0.21754020436442834
+29_Ambs_229,Kijabe set1,tumor,AKU040,AKU040,50,IDC,Grade 3,T2,N0,Negative,Negative,Negative,HR-negative,Not identified,NA,-1461.2379835009542,-0.022114757271834633
+31_Ambs_231,Kijabe set1,tumor,AKU041,AKU041,40,IDC,Grade 3,T1,N0,Positive,Positive,Negative,HR-positive,Not identified,NA,-3280.185071118278,-0.5593921347368113
+33_Ambs_233,Kijabe set1,tumor,AKU066,AKU066,42,IDC,Grade 3,T2,N0,Negative,Negative,Negative,HR-negative,Not identified,NA,1087.4923892141196,0.6707825404944903
+35_Ambs_235,Kijabe set1,tumor,AKU073,AKU073,42,IPC,Grade 3,NA,NA,Positive,Positive,Negative,HR-positive,Not identified,NA,-2967.9626793765146,-0.6786244999078765
+37_Ambs_237,Kijabe set1,tumor,AKU076,AKU076,42,DCIS,Grade 3,T4,N+,Positive,Negative,Negative,HR-positive,Present,NA,-2458.3428872081186,-0.5339656654345079
+39_Ambs_239,Kijabe set1,tumor,AKU082,AKU082,36,IDC,Grade 3,NA,NA,Negative,Negative,Negative,HR-negative,Present,NA,614.0616560465023,0.5818446746520695
+41_Ambs_241,Kijabe set1,tumor,AKU085,AKU085,38,IC,Grade 3,T2,N+,Negative,Negative,Positive,HR-negative,Present,NA,-147.23099067827752,0.4092842442708943
+43_Ambs_243,Kijabe set1,tumor,AKU087,AKU087,62,DCIS,Grade 2,NA,NA,Positive,Positive,Negative,HR-positive,Not identified,NA,-2593.1319754664055,-0.2600692301890604
+45_Ambs_245,Kijabe set1,tumor,AKU089,AKU089,53,DCIS,Grade 3,T2,N0,Positive,Positive,Negative,HR-positive,Present,NA,-2894.9936642211233,-0.5021920192596954

@@ -42,17 +42,44 @@ cat("Group counts:\n")
 table(meta$group, useNA = "always")
 ```
 
+**Explanation:**  
+This table shows the basic sample counts. We have **96 samples** in total.  
+- **49** are labelled as **tumor**, **46** as **normal**, and **1 sample** has missing group information.  
+- The missing sample will need to be handled (either dropped or assigned a group if possible).  
+- Knowing the group sizes is essential because statistical tests need enough samples in each group to be reliable.
+
+---
+
 Which sample is missing group information?
 
 ```{r missing-group}
 meta %>% filter(is.na(group))
 ```
 
+**Explanation:**  
+The missing sample is `38_Ambs_238_resent`. It comes from the Excel2 (Ambs) dataset but has no “tumor” or “normal” label in any of the metadata files.  
+- We can either **drop this sample** from further analysis or try to infer its group from other columns (e.g., pathology).  
+- For simplicity, we will likely exclude it when we run differential expression.
+
+---
+
 Let's look at the first few rows of the metadata.
 
 ```{r meta-head}
 head(meta, 10)
 ```
+
+**Explanation:**  
+The metadata table contains several columns:  
+- `sample_id`: the unique identifier that matches the column names in the count matrix.  
+- `group_csv` / `tissue_excel1` / `type_excel2`: group labels from the three source files.  
+- `group`: a unified column we created (tumor vs normal).  
+- `source`: which file the sample came from (CSV or Excel2).  
+- `libsize` and `detected`: quality metrics we will add later.  
+
+Checking the first few rows confirms that the sample IDs align with the count matrix and that the grouping looks consistent.
+
+---
 
 ## Gene expression matrix
 
@@ -64,11 +91,26 @@ cat("Genes:", nrow(genes), "\n")
 cat("Samples:", ncol(genes), "\n")
 ```
 
+**Explanation:**  
+The expression matrix has **24,812 genes** (rows) and **96 samples** (columns).  
+- Each cell contains the expression level of one gene in one sample.  
+- The matrix is **features in rows, samples in columns**, which is the same orientation as the workshop datasets.
+
+---
+
 Check the range of expression values. Are they integers (raw counts) or continuous (normalized)?
 
 ```{r value-range}
 summary(c(genes))
 ```
+
+**Explanation:**  
+The `summary()` function shows the minimum, maximum, and quartiles of all expression values.  
+- The values are **continuous** (non‑integers) and range from about **0 to 23**.  
+- This tells us the data are **already normalized**, likely **log‑transformed**.  
+- **Why it matters:** Differential‑expression tools like DESeq2 expect raw integer counts; for normalized data we should use **limma‑voom**.
+
+---
 
 Plot a histogram of all expression values (log‑scaled to see low counts).
 
@@ -84,6 +126,15 @@ ggplot(tibble(value = c(genes)), aes(x = value)) +
   ) +
   theme_minimal()
 ```
+
+**Explanation:**  
+This histogram shows how many genes have low, medium, or high expression across all samples.  
+- The x‑axis is **log‑scaled** expression; the y‑axis is the number of genes (frequency).  
+- **Most genes have low expression** (tall bars on the left), which is typical for RNA‑seq data.  
+- The smooth shape without extreme peaks or gaps suggests the normalization worked well.  
+- The continuous spread confirms again that we are **not looking at raw counts**.
+
+---
 
 ## Sample‑wise summaries
 
@@ -106,6 +157,14 @@ ggplot(meta, aes(x = sample_id, y = libsize, fill = group)) +
   theme(axis.text.x = element_text(angle = 90, hjust = 1, size = 6))
 ```
 
+**Explanation:**  
+**Library size** is the sum of all gene expression values in a sample. It is a basic quality metric: samples with very low library size may have failed sequencing.  
+- Each bar is one sample, coloured by tumor (red) or normal (blue).  
+- The y‑axis is **log‑scaled** to make differences easier to see.  
+- **What we look for:** All bars are roughly the same height, meaning no sample has abnormally low total expression. This is a good sign—no sample needs to be dropped for low sequencing depth.
+
+---
+
 Number of genes detected (expression > 0) per sample.
 
 ```{r detected-genes}
@@ -123,6 +182,14 @@ ggplot(meta, aes(x = sample_id, y = detected, fill = group)) +
   theme_minimal() +
   theme(axis.text.x = element_text(angle = 90, hjust = 1, size = 6))
 ```
+
+**Explanation:**  
+**Detected genes** counts how many genes have expression > 0 in each sample. It is another quality check: samples with very few detected genes may have poor RNA quality.  
+- Most samples detect **>20,000 genes** out of 24,812.  
+- No sample stands out as having unusually few detected genes.  
+- Together with the library‑size plot, this suggests **all samples passed basic QC** and can be kept for downstream analysis.
+
+---
 
 ## Principal component analysis (PCA)
 
@@ -153,6 +220,15 @@ ggplot(var_df %>% filter(PC <= 20), aes(x = PC, y = var_explained)) +
   theme_minimal()
 ```
 
+**Explanation:**  
+**PCA (principal component analysis)** reduces the 24,812‑dimensional gene space to a few “principal components” that capture the most variation among samples.  
+- The **scree plot** shows how much variance each PC explains.  
+- **PC1** explains about **20%** of total variance, **PC2** about **8%**.  
+- The **red line** shows cumulative variance; the first 20 PCs together explain about **70%** of the total variation.  
+- **Why it matters:** If the first few PCs explain a large fraction of variance, it means there are strong systematic differences among samples (e.g., tumor vs normal). If variance is spread evenly across many PCs, the data are more homogeneous.
+
+---
+
 Plot the first two PCs, coloured by group.
 
 ```{r pca-plot}
@@ -167,8 +243,18 @@ ggplot(pca_scores, aes(x = PC1, y = PC2, colour = group)) +
     x = paste0("PC1 (", round(var_explained[1] * 100, 1), "%)"),
     y = paste0("PC2 (", round(var_explained[2] * 100, 1), "%)")
   ) +
+  scale_colour_manual(values = c("tumor" = "red", "normal" = "blue"), na.value = "grey50") +
   theme_minimal()
 ```
+
+**Explanation:**  
+This is the **most important plot** in the QC report. It shows where each sample sits in the reduced 2‑D space defined by PC1 and PC2.  
+- **Tumor samples (red)** cluster on the **left** side of PC1.  
+- **Normal samples (blue)** cluster on the **right** side of PC1.  
+- The **clear separation along PC1** means that **gene expression differs strongly between tumor and normal samples**. This is exactly the biological signal we hope to detect.  
+- PC2 does not separate the groups, meaning the second‑largest source of variation is something else (perhaps technical noise or another biological factor).
+
+---
 
 ## Batch effects?
 
@@ -187,6 +273,15 @@ ggplot(pca_scores, aes(x = PC1, y = PC2, colour = source)) +
   ) +
   theme_minimal()
 ```
+
+**Explanation:**  
+A **batch effect** occurs when samples cluster by technical factors (e.g., which file they came from) rather than biology.  
+- **CSV samples** are all tumor samples from the CSV file.  
+- **Excel2 samples** are the Ambs set (a mix of tumor and normal).  
+- The plot shows **some separation by source** along PC1, but it is much weaker than the tumor‑normal separation.  
+- **Take‑home:** The data source may introduce a small batch effect, but the biological signal (tumor vs normal) is **strong enough to dominate PC1**. In downstream models we can include “source” as a covariate to account for this.
+
+---
 
 ## Gene‑level summaries
 
@@ -215,6 +310,15 @@ ggplot(gene_summary, aes(x = mean, y = variance)) +
   theme_minimal()
 ```
 
+**Explanation:**  
+For each gene we calculate its **mean expression** (average across all samples) and its **variance** (how much it varies across samples).  
+- The plot shows a **positive trend**: genes with higher mean expression tend to have higher variance. This is expected for RNA‑seq data.  
+- The **hex‑bin** shading shows density—darker areas mean many genes fall in that region.  
+- A few genes have **very high variance even at moderate means**; these could be interesting candidate differentially expressed genes.  
+- The shape of the cloud helps us decide which statistical model to use for differential expression (e.g., limma‑voom assumes this mean‑variance relationship).
+
+---
+
 ## Save processed metadata
 
 We'll save the augmented metadata for later steps.
@@ -223,6 +327,13 @@ We'll save the augmented metadata for later steps.
 write_csv(meta, here::here("my_study/tables/metadata_augmented.csv"))
 cat("Saved metadata to my_study/tables/metadata_augmented.csv\n")
 ```
+
+**Explanation:**  
+We have added two quality metrics (`libsize` and `detected`) to the metadata. Saving this augmented table allows us to reuse it in later analyses without re‑computing.  
+- The file is saved as `my_study/tables/metadata_augmented.csv`.  
+- It will be loaded in the next notebook for differential expression.
+
+---
 
 ## Summary of findings
 

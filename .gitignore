@@ -19,3 +19,15 @@ Rplots.pdf
 # local duplicates / backups
 notebooks/*.rmarkdown
 /step*.png
+
+# study data — too large / potentially sensitive for the repo
+/data/my_study/
+
+# one-off debug checks
+/check_colors.R
+/check_pca.R
+/check_pca_colors.R
+/test_de.R
+/my_study/mean_var_check.png
+/my_study/pca_check.png
+/my_study/pca_color_check.png

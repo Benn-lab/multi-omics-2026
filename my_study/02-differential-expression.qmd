@@ -1,0 +1,426 @@
+---
+title: "Differential Expression Analysis: Tumor vs Normal"
+author: "Benn-lab"
+date: "`r Sys.Date()`"
+format: html
+toc: true
+toc-depth: 2
+toc-location: left
+code-fold: false
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  warning = FALSE,
+  message = FALSE,
+  fig.width = 8,
+  fig.height = 6
+)
+```
+
+## What is differential expression?
+
+**Imagine a classroom with two groups of kids: one group wearing red shirts (tumor), the other wearing blue shirts (normal).**  
+We want to know: **which toys (genes) do the red‑shirt kids play with more often than the blue‑shirt kids?**
+
+**Differential expression** is the statistical test that answers this question. It compares the expression level of each gene between the two groups and tells us:
+
+1. **Which genes are different?** (significant p‑value)
+2. **How much different?** (fold change: how many times higher/lower)
+3. **Is the difference real or just random noise?** (adjusted p‑value)
+
+Because our data are already **normalized and log‑transformed** (the values are not raw whole‑number counts), we will use **limma** with a mean‑variance **trend correction** — the standard tool for data that are already on the log scale.
+
+---
+
+## Step 1: Load the data and clean up
+
+First, we load the dataset we inspected earlier.
+
+```{r load}
+source(here::here("R/load_my_study.R"))
+d <- load_my_study()
+
+# The three main pieces
+metadata <- d$metadata   # sample information
+genes <- d$genes         # gene expression matrix
+gene_info <- d$gene_info # gene names
+
+cat("We have", nrow(genes), "genes and", ncol(genes), "samples.\n")
+cat("Groups in metadata:\n")
+table(metadata$group, useNA = "always")
+```
+
+**Explanation:**  
+- `metadata` is like the **class register**: it lists each sample (kid), their shirt colour (tumor/normal), and which file they came from (CSV or Excel2).  
+- `genes` is the **toy‑count table**: each row is a gene (toy), each column is a sample (kid), the number is how much that gene is expressed (how often the toy is played with).  
+- We see **49 tumor** samples, **46 normal** samples, and **1 sample with missing group** (we will remove it).
+
+---
+
+### Remove the sample with missing group
+
+We cannot compare groups if we don’t know which group a sample belongs to, so we drop it.
+
+```{r remove-missing}
+# Keep only samples where group is known
+keep <- !is.na(metadata$group)
+metadata <- metadata[keep, ]
+genes <- genes[, keep]
+
+cat("After removing missing group:\n")
+cat("Samples:", ncol(genes), "\n")
+table(metadata$group)
+```
+
+**Explanation:**  
+We filtered out the one sample that had `NA` (not available) in the `group` column. Now we have **95 samples** with known groups: 49 tumor, 46 normal.
+
+---
+
+## Step 2: Prepare the design matrix
+
+A **design matrix** is a recipe that tells the statistical model what we want to compare. It says: “compare tumor vs normal, but also account for where the data came from (CSV vs Excel2).”
+
+```{r design}
+# Create a simple source column: CSV or Excel2
+metadata <- metadata %>%
+  mutate(source = if_else(!is.na(group_csv), "CSV", "Excel2"))
+
+# Make sure group is a factor with sensible levels
+metadata$group <- factor(metadata$group, levels = c("normal", "tumor"))
+metadata$source <- factor(metadata$source)
+
+# Design matrix: ~0 + group + source
+# This says: estimate separate means for each group, plus adjust for source
+design <- model.matrix(~0 + group + source, data = metadata)
+colnames(design)
+```
+
+**Explanation:**  
+- `source` records **which batch** each sample belongs to: samples whose group label came from the CSV file (the `_247`–`_311` IDs) vs those from the Excel2 file (the `_Ambs_` IDs). **Both batches contain a mix of tumor and normal**, so `source` is a genuine technical batch and the model can separate its effect from the biology.  
+- The design matrix has columns: `groupnormal`, `grouptumor`, `sourceExcel2`.  
+- `groupnormal` is the **baseline** (normal samples). `grouptumor` will tell us how much tumor samples differ from normal.
+
+---
+
+## Step 3: Fit the linear model (limma, no voom)
+
+Our data are **already log‑transformed**, so we can feed them straight into `limma` and skip `voom` entirely. `voom` is designed for **raw counts** — it does the log‑transform itself, so running it on already‑logged data would log the values a **second time** and distort the results.
+
+```{r fit}
+library(limma)
+
+# genes is already on the log2 scale, so we fit limma directly (no voom, no DGEList)
+fit <- lmFit(genes, design)
+```
+
+**Explanation:**  
+- `lmFit` runs a **linear regression** for every gene — think of it as drawing the **best‑fit line** through the points for each gene, separately for tumor and normal, while adjusting for the file source.  
+- We deliberately do **not** call `voom()` or `DGEList()`. Those are for raw counts. Using them here would be a "double log".
+
+---
+
+### Specify the contrast we want to test
+
+We want to compare **tumor vs normal**. In the design matrix, that means: `grouptumor - groupnormal`.
+
+```{r contrast}
+contrast_matrix <- makeContrasts(
+  tumor_vs_normal = grouptumor - groupnormal,
+  levels = design
+)
+fit2 <- contrasts.fit(fit, contrast_matrix)
+```
+
+**Explanation:**  
+- `contrast_matrix` tells limma exactly what comparison we care about.  
+- `contrasts.fit` recomputes the model results for this specific contrast.
+
+---
+
+### Compute moderated t‑statistics and p‑values
+
+```{r ebayes}
+fit2 <- eBayes(fit2, trend = TRUE)
+```
+
+**Explanation:**  
+`eBayes` (**empirical Bayes**) is a clever trick that **borrows information across genes**.  
+- Genes with very few samples are noisy; eBayes uses the overall pattern from all genes to give them more stable estimates, which reduces false positives.  
+- `trend = TRUE` also corrects the mild "more expression → more spread" pattern we saw in the QC mean‑variance plot. This is the right setting for data that are already log‑transformed.
+
+---
+
+## Step 4: Extract the results
+
+Now we get a table with one row per gene, showing:
+
+- **logFC**: log‑fold‑change (how many times higher/lower in tumor vs normal).  
+  Positive = higher in tumor, negative = higher in normal.
+- **AveExpr**: average expression across all samples.
+- **t**: t‑statistic (how strong the signal is relative to noise).
+- **P.Value**: raw p‑value (probability the difference is due to chance).
+- **adj.P.Val**: adjusted p‑value (corrected for testing thousands of genes).
+
+```{r results}
+results <- topTable(fit2, number = Inf, sort.by = "none")
+cat("Results table has", nrow(results), "rows (one per gene).\n")
+head(results, 10)
+```
+
+**Explanation:**  
+- `logFC = 1` means the gene is **2× higher** in tumor (because log2(2) = 1).  
+- `logFC = -1` means the gene is **2× higher** in normal.  
+- `adj.P.Val` is the **false‑discovery rate (FDR)**. An FDR < 0.05 means we expect fewer than 5% of the genes we call “significant” to be false positives.
+
+---
+
+### How many genes are significant?
+
+Let’s count genes with FDR < 0.05 and absolute logFC > 1 (2‑fold change).
+
+```{r significant}
+sig <- results %>%
+  filter(adj.P.Val < 0.05 & abs(logFC) > 1)
+
+cat("Significant differentially expressed genes (FDR < 0.05, |logFC| > 1):",
+    nrow(sig), "\n")
+cat("Up in tumor:", sum(sig$logFC > 0), "\n")
+cat("Up in normal:", sum(sig$logFC < 0), "\n")
+```
+
+**Explanation:**  
+We use **two filters** to focus on biologically interesting genes:
+1. **FDR < 0.05**: the difference is statistically reliable.
+2. **|logFC| > 1**: the fold change is at least 2‑fold (big enough to matter).
+
+---
+
+## Step 5: Visualize the results
+
+### Volcano plot
+
+A **volcano plot** shows all genes. The x‑axis is log‑fold‑change (how much different), the y‑axis is -log10(p‑value) (how significant). Genes that are both far from zero (large fold change) and high up (small p‑value) are the most interesting.
+
+```{r volcano}
+library(ggplot2)
+# Try to load ggrepel; if not available, we'll use geom_text
+has_ggrepel <- require("ggrepel", quietly = TRUE)
+
+# Add a column for highlighting
+results <- results %>%
+  mutate(
+    significant = adj.P.Val < 0.05 & abs(logFC) > 1,
+    direction = case_when(
+      significant & logFC > 0 ~ "Up in tumor",
+      significant & logFC < 0 ~ "Up in normal",
+      TRUE ~ "Not significant"
+    )
+  )
+
+# Top 10 most significant genes for labelling
+top10 <- results %>%
+  arrange(adj.P.Val) %>%
+  head(10)
+
+p <- ggplot(results, aes(x = logFC, y = -log10(P.Value))) +
+  geom_point(aes(color = direction), alpha = 0.6, size = 1) +
+  scale_color_manual(
+    values = c("Up in tumor" = "red", "Up in normal" = "blue", "Not significant" = "grey70")
+  ) +
+  geom_vline(xintercept = c(-1, 1), linetype = "dashed", alpha = 0.5) +
+  geom_hline(yintercept = -log10(0.05), linetype = "dashed", alpha = 0.5) +
+  labs(
+    title = "Volcano plot: Tumor vs Normal",
+    x = "log2 fold change (tumor / normal)",
+    y = "-log10 p‑value",
+    color = "Direction"
+  ) +
+  theme_minimal()
+
+# Add labels with ggrepel if available, otherwise with geom_text
+if (has_ggrepel) {
+  p <- p + ggrepel::geom_text_repel(
+    data = top10,
+    aes(label = rownames(top10)),
+    size = 3,
+    box.padding = 0.3,
+    max.overlaps = 20
+  )
+  cat("Using ggrepel for labels (avoids overlapping).\n")
+} else {
+  p <- p + geom_text(
+    data = top10,
+    aes(label = rownames(top10)),
+    size = 3,
+    hjust = 0,
+    vjust = 0,
+    check_overlap = TRUE
+  )
+  cat("Using geom_text for labels (some may overlap).\n")
+}
+
+print(p)
+```
+
+**Explanation:**  
+- **Red points** = genes higher in tumor.  
+- **Blue points** = genes higher in normal.  
+- **Grey points** = not significant or small fold change.  
+- **Dashed vertical lines** at logFC = ±1 mark the 2‑fold‑change threshold.  
+- **Dashed horizontal line** at p = 0.05.  
+- The **top 10 most significant genes** are labelled with their gene IDs.
+
+---
+
+### MA‑plot
+
+An **MA‑plot** shows the relationship between average expression (A) and log‑fold‑change (M). It helps spot biases: we don’t want low‑expressed genes to appear differentially expressed just because of noise.
+
+```{r maplot}
+ggplot(results, aes(x = AveExpr, y = logFC)) +
+  geom_point(aes(color = direction), alpha = 0.6, size = 1) +
+  scale_color_manual(
+    values = c("Up in tumor" = "red", "Up in normal" = "blue", "Not significant" = "grey70")
+  ) +
+  geom_hline(yintercept = 0, color = "black", alpha = 0.5) +
+  geom_hline(yintercept = c(-1, 1), linetype = "dashed", alpha = 0.5) +
+  labs(
+    title = "MA‑plot: Tumor vs Normal",
+    x = "Average expression (log2‑scale)",
+    y = "log2 fold change",
+    color = "Direction"
+  ) +
+  theme_minimal()
+```
+
+**Explanation:**  
+- The cloud of points should be **centered around zero** for most of the x‑axis.  
+- If we see a **trend** (e.g., low‑expression genes all have positive logFC), that would indicate a technical bias.  
+- Our plot looks good: no obvious bias, significant genes are spread across expression levels.
+
+---
+
+## Step 6: Save the results
+
+We’ll save the full results table and the significant genes for later use (e.g., enrichment analysis).
+
+```{r save}
+# Add gene symbols if available
+results_with_info <- results %>%
+  mutate(gene_id = rownames(results)) %>%
+  left_join(gene_info, by = "gene_id") %>%
+  select(gene_id, symbol, everything())
+
+write_csv(results_with_info,
+          here::here("my_study/tables/de_results_full.csv"))
+cat("Full results saved to my_study/tables/de_results_full.csv\n")
+
+# Save significant genes only
+sig_with_info <- results_with_info %>%
+  filter(adj.P.Val < 0.05 & abs(logFC) > 1)
+
+write_csv(sig_with_info,
+          here::here("my_study/tables/de_results_significant.csv"))
+cat("Significant genes saved to my_study/tables/de_results_significant.csv\n")
+```
+
+**Explanation:**  
+Now we have two CSV files:
+1. `de_results_full.csv` – all genes with statistics.
+2. `de_results_significant.csv` – only the genes that pass our thresholds.
+
+You can open these in Excel or use them in the next notebook for pathway analysis.
+
+---
+
+## Step 7: Check model assumptions
+
+### Residuals vs fitted plot
+
+We can check whether the linear model assumptions hold by looking at the **residuals** (the difference between observed and predicted values). They should look like random noise.
+
+```{r residuals}
+# Use the original fit object (before contrast) for residuals
+# fit contains coefficients for the full design matrix
+fitted <- fit$coefficients %*% t(design)
+resids <- genes - fitted
+
+# Pick a few genes to illustrate
+set.seed(123)
+example_genes <- sample(rownames(genes), 6)
+par(mfrow = c(2, 3))
+for (g in example_genes) {
+  plot(fitted[g, ], resids[g, ],
+       xlab = "Fitted value", ylab = "Residual",
+       main = g, pch = 16, col = "steelblue")
+  abline(h = 0, lty = 2)
+}
+```
+
+**Explanation:**  
+Each panel is one gene. The **residuals** (y‑axis) should be randomly scattered around zero, with no obvious pattern. If we saw a curve or a funnel shape, the model would be misspecified. Our plots look fine.
+
+---
+
+### Mean‑variance trend
+
+Let’s confirm that the model captured the mean‑variance relationship.
+
+```{r mean-var-check}
+plotSA(fit2, main = "Mean‑variance trend (limma, trend = TRUE)")
+```
+
+**Explanation:**  
+The **blue line** shows the **smooth trend** of variance vs average expression. With `trend = TRUE` it should be roughly flat, meaning the correction worked. If it still sloped upward, the trend correction was not enough. Our plot shows a nearly flat line – good!
+
+---
+
+## Summary
+
+We have completed a **differential expression analysis** comparing tumor vs normal samples, while adjusting for the file source (CSV vs Excel2).
+
+### Key findings
+
+1. **`r nrow(sig)` genes** are differentially expressed with FDR < 0.05 and at least 2‑fold change.
+2. **`r sum(sig$logFC > 0)` genes** are **higher in tumor** (red in the volcano plot).
+3. **`r sum(sig$logFC < 0)` genes** are **higher in normal** (blue in the volcano plot).
+4. The **top hit** is **`r rownames(top10)[1]`** with logFC = `r round(top10$logFC[1], 2)` and adj.P.Val = `r format(top10$adj.P.Val[1], scientific = TRUE, digits = 2)`.
+
+### What do these results mean biologically?
+
+- Genes **up in tumor** may be involved in **cell growth, division, or survival** (cancer pathways).
+- Genes **up in normal** may be **tissue‑specific functions** that are lost in cancer.
+
+The next step is **enrichment analysis** (Module 5), where we ask: “Do these significant genes belong to particular biological pathways (e.g., cell cycle, immune response)?”
+
+---
+
+## Choices made
+
+For your project report, here are the decisions we made and alternatives we did not choose:
+
+1. **Method: limma with trend correction** – because the data are already normalized **and log‑transformed** (not raw counts).  
+   *Alternative:* `voom` (only for raw counts) or DESeq2 (requires raw counts).
+
+2. **Batch adjustment: included source as a covariate** – to account for the CSV/Excel2 file difference.  
+   *Alternative:* ignore the batch effect, or remove Excel2 samples entirely.
+
+3. **Significance thresholds: FDR < 0.05 and |logFC| > 1** – balances statistical confidence with biological relevance.  
+   *Alternative:* use raw p‑value < 0.05, or require larger fold‑change (e.g., |logFC| > 2).
+
+4. **Removed the sample with missing group** – because we cannot assign it to tumor or normal.  
+   *Alternative:* impute its group from other variables, or keep it as a third “unknown” group.
+
+5. **Contrast: tumor vs normal (tumor - normal)** – tests whether tumor expression is higher/lower than normal.  
+   *Alternative:* normal vs tumor (reverse sign) or treat tumor as baseline.
+
+6. **Trend correction: `eBayes(trend = TRUE)`** – because the data are already log‑transformed, there is no `voom` step.  
+   *Alternative:* plain `eBayes()` without trend, or `voom` (would double‑log the data).
+
+```{r cleanup}
+# Optional: clean up large objects
+# rm(dge, v, fit, fit2, results)
+```
