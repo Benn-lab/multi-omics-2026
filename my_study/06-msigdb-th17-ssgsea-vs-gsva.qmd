@@ -1,0 +1,430 @@
+---
+title: "MSigDB Th17 pathways — ssGSEA vs GSVA, explained and run"
+subtitle: "Two single‑sample enrichment methods, one dataset, plain words"
+author: "Benn-lab"
+date: "`r Sys.Date()`"
+format: html
+toc: true
+toc-depth: 2
+toc-location: left
+fig-width: 8
+fig-height: 6
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  warning = FALSE,
+  message = FALSE,
+  fig.width = 8,
+  fig.height = 6
+)
+
+library(tidyverse)   # data wrangling + plotting
+library(readr)
+library(stringr)
+library(ggsci)        # scientific colour scales
+library(patchwork)    # put two plots side by side
+```
+
+## What this notebook does, in plain words
+
+We have RNA‑seq data (log‑scaled expression of ~24,000 genes in 96 tumour /
+normal samples). We want to know: **how active is the Th17 immune programme in
+each sample, and does that activity relate to clinical features?**
+
+Instead of one hand‑picked list of genes, we use the **MSigDB** catalogue of
+curated gene sets and take **every gene set whose name mentions TH17**
+(80 sets). Then we score each sample against every set with **two different
+methods — ssGSEA and GSVA — run separately**, and compare them.
+
+The first half of this notebook is the explanation (how the two methods differ).
+The second half runs both methods and shows the results.
+
+---
+
+## Load the data
+
+```{r data}
+source(here::here("R/build_study_table.R"))
+source(here::here("R/load_my_study.R"))
+
+study <- read_csv(here::here("my_study/tables/study_table.csv"), show_col_types = FALSE)
+expr  <- load_my_study()$genes   # genes in rows, samples in columns, log‑scaled
+```
+
+---
+
+## Where the gene sets come from
+
+**MSigDB** (the Molecular Signatures Database) is a public library of gene sets
+— groups of genes that share a biological function, a cell type, or a
+response. Its **C7 "immunologic signatures"** collection is built from actual
+immune experiments (cells sorted by flow cytometry, stimulated, knocked out,
+etc.). 80 sets in MSigDB have "TH17" in their name — for example
+`GSE27241_WT_VS_RORGT_KO_TH17_POLARIZED_CD4_TCELL_UP`.
+
+A set name reads like `[experiment]_[WHAT]_VS_[COMPARATOR]_[direction]`:
+
+- **`_UP`** means the genes are expressed **higher** in the thing on the left.
+  `..._TH17_..._UP` = genes that go up in Th17 cells.
+- **`_DN`** means the genes are expressed **lower** in the thing on the left.
+  A high score on a `_DN` set means the sample resembles the *comparator* on the
+  right (e.g. Th1, TFH, Treg cells) — not a Th17 cell.
+
+```{r msig-sets}
+source(here::here("R/th17_msigdb.R"))   # helper: fetch sets, run both methods
+
+sets_all <- msigdb_th17_sets()
+sets <- filter_sets_present(sets_all, rownames(expr), min_genes = 10)
+
+tibble(
+  `Sets with "TH17" in the name` = length(sets_all),
+  `Analysed (>= 10 genes present)` = length(sets),
+  `Direction _UP` = sum(grepl("_UP$", names(sets))),
+  `Direction _DN` = sum(grepl("_DN$", names(sets))),
+  `Median genes per set` = median(vapply(sets, length, integer(1)))
+) %>%
+  knitr::kable(caption = "The TH17 gene sets used in this notebook")
+```
+
+We keep a set only if at least 10 of its genes are actually measured in our
+matrix (a set needs enough measurable genes to give a stable score). All 80
+qualify here.
+
+---
+
+## How the two methods differ (the explanation)
+
+Both ssGSEA and GSVA do exactly the same job — **one number per gene set per
+sample**, where a bigger number means "this pathway looks more active in this
+sample". They disagree only about *how to read "active"*.
+
+### The queue analogy
+
+Think of every sample as a **queue of all ~24,000 genes**, lined up from the
+most expressed gene to the least expressed gene *in that sample*. Each gene
+set is a membership list — a "team roster" of 16–200+ genes.
+
+- **ssGSEA asks:** *"Are this pathway's team members standing near the front of
+  this sample's queue?"*
+- **GSVA asks:** *"After correcting for the fact that some genes are naturally
+  loud and others naturally quiet, does this pathway's team stand out in this
+  sample?"*
+
+### ssGSEA: ranks only (Barbie et al. 2009, *Nature*)
+
+1. Take one sample. Walk down its queue, ticking off team members as you pass
+   them.
+2. If the team members bunch up **near the front**, the pathway is active.
+3. The score is a running‑sum statistic: *how much earlier than chance* do the
+   pathway's genes appear?
+
+Crucially, ssGSEA uses the **order only**. Whether a gene is at the front by
+one place or by a thousand places makes no difference. It also does not care if
+a whole sample is just "louder" overall (e.g. deeper sequencing): the order of
+the queue barely changes, so the score barely changes. That is a strength.
+
+Paper: <https://www.nature.com/articles/nature08460>
+
+### GSVA: recalibrate each gene, then compare (Hänzelmann et al. 2013, *BMC Bioinformatics*)
+
+Two steps:
+
+**Step 1 — per gene, across samples.** Genes are not equally "loud": a
+housekeeping gene is expressed everywhere, a transcription factor is rare.
+GSVA first removes this natural difference for every gene individually. For
+each gene it asks: *"in this sample, is this gene high compared with all the
+other samples?"* — and converts the answer into a **percentile** between 0 and
+1 (0 = lowest of all samples, 1 = highest). Because our data are
+log‑normalised, the percentile is estimated with a smooth Gaussian curve rather
+than with rough counting. (A percentile just means: "where does this value sit
+in the list of all values" — the 90th percentile is bigger than 90% of the
+rest.)
+
+**Step 2 — per sample, set vs genome.** Now every gene is on the same scale
+(percentiles). Within each sample, GSVA walks through the recalibrated values
+of all genes and asks: *"do this pathway's genes sit systematically above all
+the other genes?"* If yes, the pathway is enriched in that sample. The
+statistic it uses is the **Kolmogorov–Smirnov** running sum — the same family
+of statistic that classic GSEA uses.
+
+So GSVA uses **both rank and magnitude** — a pathway gets more credit if its
+genes are not only ranked high but actually far above the rest.
+
+Paper: <https://bmcbioinformatics.biomedcentral.com/articles/10.1186/1471-2105-14-7>
+
+### Side by side
+
+| | ssGSEA | GSVA (classical) |
+|---|---|---|
+| Question | Are the set's genes near the front of *this* sample's own queue? | After scaling each gene across all samples, does the set stick out in this sample? |
+| What it uses | Ranks within one sample | Per‑gene percentiles across samples, then a within‑sample comparison |
+| Size of differences | Ignored (order only) | Used (through the percentile) |
+| Statistical family | Rank‑based enrichment | Kolmogorov–Smirnov‑style statistic |
+| Sensitive to sample‑wide "loudness" (e.g. depth) | No (order only) | Partly (per‑gene percentile removes gene‑level scale, then the set‑vs‑genome comparison cancels most sample‑wide shifts) |
+
+### When would the two methods disagree?
+
+- A pathway whose genes all rank in the top few percent **but only slightly**:
+  ssGSEA gives full credit, GSVA shrugs (the percentile differences are tiny).
+- A pathway where **one or two genes are enormously high** while the rest are
+  average: GSVA rewards the huge outliers more than ssGSEA does.
+- In practice they agree strongly on this dataset (we measure it below —
+  median per‑set correlation **r ≈ 0.89**).
+
+### One more thing that makes them alike
+
+Neither method needs a treatment group vs control group. Classic GSEA compares
+*two groups* of samples. ssGSEA and GSVA are **single‑sample** methods: they
+produce a number for each individual sample, which you can then correlate or
+test against anything — grade, ER status, age, survival.
+
+---
+
+## Run both methods
+
+The expression matrix `expr` and the 80 sets `sets` are already in memory from
+earlier chunks.
+
+```{r run}
+set.seed(1)                          # reproducibility for any sampling inside
+e_ssgsea <- run_ssgsea(expr, sets)    # ssGSEA scores
+set.seed(1)
+e_gsva   <- run_gsva(expr, sets)      # classical GSVA scores
+
+cat("ssGSEA score matrix:", nrow(e_ssgsea), "sets x", ncol(e_ssgsea), "samples\n")
+cat("GSVA   score matrix:", nrow(e_gsva),   "sets x", ncol(e_gsva),   "samples\n")
+```
+
+Both outputs are matrices: **gene sets in rows, samples in columns**. Each
+cell is that pathway's activity score in that sample.
+
+---
+
+## Do the two methods agree?
+
+For every one of the 80 sets, we correlate its ssGSEA scores with its GSVA
+scores across the **49 tumour samples** (Spearman correlation — a rank
+correlation, so it is fair even though the two methods have different scales).
+
+```{r agree, fig.cap="Histogram of the 80 per-set correlations between ssGSEA and GSVA scores (tumour samples only)."}
+tum_ids <- study %>% filter(tissue == "tumor") %>% pull(sample_id)
+
+agree <- map_dbl(names(sets), function(s) {
+  cor(e_ssgsea[s, tum_ids], e_gsva[s, tum_ids], method = "spearman")
+})
+names(agree) <- names(sets)
+med_agree <- round(median(agree), 2)
+
+cat("Median per-set Spearman r (tumours):", med_agree, "\n")
+cat("Range:", round(min(agree), 2), "to", round(max(agree), 2), "\n")
+
+tibble(set = names(agree), agree = agree) %>%
+  ggplot(aes(x = agree)) +
+  geom_histogram(bins = 20, fill = "#3C5488", alpha = 0.8, color = "white") +
+  labs(x = "Spearman r: ssGSEA vs GSVA scores (tumours)",
+       y = "Number of TH17 sets",
+       title = paste0("The two methods agree strongly (median r = ", med_agree, ")")) +
+  theme_bw(base_size = 13)
+```
+
+---
+
+## Which TH17 pathways differ between tumour and normal?
+
+We restrict to the 39 `_UP` sets so "higher score = more Th17‑like" reads
+consistently, and compare mean score in tumour vs normal tissue.
+
+```{r effect}
+normal_ids <- setdiff(colnames(e_ssgsea), tum_ids)
+up_sets <- names(sets)[grepl("_UP$", names(sets))]
+
+effect <- tibble(
+  set = up_sets,
+  ssgsea = rowMeans(e_ssgsea[up_sets, tum_ids]) - rowMeans(e_ssgsea[up_sets, normal_ids]),
+  gsva   = rowMeans(e_gsva[up_sets, tum_ids])   - rowMeans(e_gsva[up_sets, normal_ids])
+)
+r_eff <- round(cor(effect$ssgsea, effect$gsva, method = "spearman"), 2)
+cat("Correlation of the two methods' effect sizes across the 39 UP sets:", r_eff, "\n")
+
+# How many sets differ tumour vs normal (FDR < 0.05)? FDR = false-discovery rate,
+# a correction for testing many sets at once.
+fdr_up_count <- function(M) {
+  p <- map_dbl(up_sets, ~ wilcox.test(M[.x, tum_ids], M[.x, normal_ids])$p.value)
+  names(p) <- up_sets
+  sum(p.adjust(p, "BH") < 0.05)
+}
+n_fdr_ss <- fdr_up_count(e_ssgsea)
+n_fdr_gs <- fdr_up_count(e_gsva)
+cat("UP sets with tumour != normal (FDR < 0.05):",
+    "ssGSEA", n_fdr_ss, "| GSVA", n_fdr_gs, "of", length(up_sets), "\n")
+```
+
+```{r fig-effect, fig.cap="Left: per-set tumour vs normal effect, ssGSEA (x) vs GSVA (y). Right: the 8 UP sets with the largest GSVA effect; mean score in tumour (dark) vs normal (light) tissue for each method.", fig.height=5, fig.width=9}
+p_eff <- effect %>%
+  ggplot(aes(x = ssgsea, y = gsva)) +
+  geom_point(alpha = 0.7, color = "#3C5488", size = 2.5) +
+  geom_smooth(method = "lm", se = FALSE, color = "grey50", linewidth = 0.6) +
+  labs(x = "Tumour - normal effect (ssGSEA)",
+       y = "Tumour - normal effect (GSVA)",
+       title = paste0("Effect sizes agree between methods (r = ", r_eff, ")")) +
+  theme_bw(base_size = 12)
+
+top8 <- effect %>% arrange(desc(abs(gsva))) %>% head(8) %>% pull(set)
+plot_df <- bind_rows(
+  tibble(set = top8, method = "ssGSEA", tissue = "Tumour",
+         mean = rowMeans(e_ssgsea[top8, tum_ids])),
+  tibble(set = top8, method = "ssGSEA", tissue = "Normal",
+         mean = rowMeans(e_ssgsea[top8, normal_ids])),
+  tibble(set = top8, method = "GSVA", tissue = "Tumour",
+         mean = rowMeans(e_gsva[top8, tum_ids])),
+  tibble(set = top8, method = "GSVA", tissue = "Normal",
+         mean = rowMeans(e_gsva[top8, normal_ids]))
+) %>%
+  mutate(short = str_remove(set, "^GSE[0-9]+_"),
+         set = factor(short, levels = rev(unique(short))))
+
+p_bar <- plot_df %>%
+  ggplot(aes(x = set, y = mean, fill = tissue)) +
+  geom_col(position = "dodge", width = 0.7, alpha = 0.85) +
+  facet_wrap(~ method, scales = "free") +
+  coord_flip() +
+  scale_fill_npg() +
+  labs(x = NULL, y = "Mean enrichment score", fill = NULL) +
+  theme_bw(base_size = 11) +
+  theme(legend.position = "bottom", axis.text.y = element_text(size = 7))
+
+p_eff | p_bar
+```
+
+```{r effect-top10}
+effect %>%
+  arrange(desc(abs(gsva))) %>%
+  head(10) %>%
+  mutate(across(c(ssgsea, gsva), ~ round(.x, 3))) %>%
+  rename(`MSigDB set` = set,
+         `Effect (ssGSEA)` = ssgsea,
+         `Effect (GSVA)` = gsva) %>%
+  knitr::kable(caption = "Top 10 UP sets by tumour-vs-normal effect (GSVA method)")
+```
+
+---
+
+## One pathway, both methods, against clinical features
+
+The set with the largest tumour‑vs‑normal effect is
+`GSE27241_WT_VS_RORGT_KO_TH17_POLARIZED_CD4_TCELL_UP` — genes that are up in
+wild‑type versus **RORγt‑knockout** Th17 cells. RORγt is the master
+transcription factor that turns a T cell into a Th17 cell, so this set is about
+as close to the "core Th17 programme" as MSigDB offers. We rerun the clinical
+tests (grade, ER status, etc.) on this one pathway, with both methods.
+
+```{r clinical}
+# Test helper (reused from the Step-3 notebook):
+# 2 groups -> Wilcoxon rank-sum test; 3+ groups -> Kruskal-Wallis test
+group_p <- function(score, group) {
+  ok <- !is.na(score) & !is.na(group)
+  s <- score[ok]; g <- group[ok]
+  if (length(unique(g)) < 2) return(NA_real_)
+  if (length(unique(g)) == 2) wilcox.test(s ~ g)$p.value
+  else kruskal.test(s ~ g)$p.value
+}
+
+tum <- study %>% filter(tissue == "tumor") %>%
+  mutate(
+    grade = factor(grade, levels = paste0("Grade ", 1:3)),
+    t_stage = factor(t_stage, levels = paste0("T", 1:4)),
+    node_status = factor(node_status, levels = c("N0", "N+")),
+    er = factor(er, levels = c("Negative", "Positive")),
+    pr = factor(pr, levels = c("Negative", "Positive")),
+    her2 = factor(her2, levels = c("Negative", "Positive", "Equivocal")),
+    lvi = factor(lvi, levels = c("Not identified", "Present"))
+  )
+
+exemplar <- effect$set[which.max(abs(effect$gsva))]
+ex_s <- e_ssgsea[exemplar, tum_ids]
+ex_g <- e_gsva[exemplar, tum_ids]
+
+spot <- tibble(
+  Variable = c("Grade", "T stage", "Node status", "ER status", "PR status",
+               "HER2 status", "LVI"),
+  `ssGSEA p` = c(group_p(ex_s, tum$grade),  group_p(ex_s, tum$t_stage),
+                 group_p(ex_s, tum$node_status), group_p(ex_s, tum$er),
+                 group_p(ex_s, tum$pr), group_p(ex_s, tum$her2),
+                 group_p(ex_s, tum$lvi)),
+  `GSVA p`   = c(group_p(ex_g, tum$grade),  group_p(ex_g, tum$t_stage),
+                 group_p(ex_g, tum$node_status), group_p(ex_g, tum$er),
+                 group_p(ex_g, tum$pr), group_p(ex_g, tum$her2),
+                 group_p(ex_g, tum$lvi))
+) %>%
+  mutate(across(c(`ssGSEA p`, `GSVA p`), ~ signif(.x, 2)))
+
+spot %>%
+  knitr::kable(caption = paste0("Clinical associations for ", exemplar,
+                               " (raw p-values, exploratory screen)"))
+```
+
+```{r fig-clinical, fig.cap="Enrichment score of the RORgammat/Th17 set by ER status, ssGSEA and GSVA: both methods put ER-negative tumours higher.", fig.height=5}
+ex_scores <- tibble(er = tum$er,
+                    ssGSEA = ex_s,
+                    GSVA = ex_g) %>%
+  pivot_longer(c(ssGSEA, GSVA), names_to = "method", values_to = "score")
+
+ex_scores %>%
+  ggplot(aes(x = er, y = score, fill = er)) +
+  geom_boxplot(width = 0.5, alpha = 0.7, outlier.shape = NA) +
+  geom_jitter(width = 0.1, size = 1.8, alpha = 0.6) +
+  facet_wrap(~ method, scales = "free_y") +
+  scale_fill_npg() +
+  labs(x = "ER status", y = "Enrichment score",
+       title = str_wrap(exemplar, 60)) +
+  theme_bw(base_size = 12) + theme(legend.position = "none")
+```
+
+---
+
+## How to check my work
+
+- The two score matrices must both be **80 sets x 96 samples**
+  (printed above the matrices).
+- Median per‑set Spearman agreement between the methods (tumours) is
+  **r = `r med_agree`** — if you re‑run and see something far from 0.89,
+  something is wrong.
+- Of the 39 UP sets, ssGSEA flags **`r n_fdr_ss`** and GSVA flags
+  **`r n_fdr_gs`** as tumour‑vs‑normal different (FDR < 0.05).
+- The exemplar pathway is **`r exemplar`**; its ER‑status p‑values in the table
+  should be around **5e‑05 (ssGSEA)** and **4e‑04 (GSVA)** — the tightest,
+  most checkable numbers in the notebook.
+
+---
+
+## Choices made
+
+1. **MSigDB source and set selection:** `msigdbr` (Homo sapiens), **all 80 sets
+   with "TH17" in the name** from the C7 immunologic‑signatures collection (a
+   few C8/C2 also match); none dropped (all ≥ 10 genes present).
+   *Alternative:* restrict to curated `_UP` sets only, or a single hand‑picked
+   "Th17 signature".
+
+2. **Two single‑sample methods, run separately:** the GSVA package's `ssgsea`
+   and classical `gsva` with a Gaussian kernel for the per‑gene percentile (the
+   data are log‑normalised continuous values, not counts).
+   *Alternative:* only one method, or classic two‑group GSEA (`fgsea`) — but
+   that answers a group‑level question, not the per‑sample question here.
+
+3. **Agreement metric:** per‑set Spearman correlation across tumour samples.
+   *Alternative:* Pearson on raw scores (less fair — the two methods have
+   different scales).
+
+4. **Tumour vs normal effect on UP sets only**, so "higher = more Th17‑like"
+   is consistent. *Alternative:* include `_DN` sets (a high score there means
+   the comparator programme, which confuses the story).
+
+5. **Multiple testing:** Benjamini–Hochberg FDR for the 39 UP‑set screen.
+   *Alternative:* raw p‑values (too many false leads at this sample size).
+
+6. **One exemplar pathway taken forward to clinical tests** (the RORγt/Th17
+   set with the largest effect), rather than all 80 sets × 7 clinical variables.
+   *Alternative:* screen all 80 sets against all clinical features — a
+   multiple‑testing burden that mainly adds noise at this stage.
