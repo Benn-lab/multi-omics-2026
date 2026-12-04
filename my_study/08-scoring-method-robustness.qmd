@@ -1,0 +1,571 @@
+---
+title: "Does the scoring method change the answer?"
+subtitle: "ssGSEA vs GSVA on the 26-set Th17 driver panel from notebook 07"
+author: "Benn-lab"
+date: "`r Sys.Date()`"
+format: html
+toc: true
+toc-depth: 2
+toc-location: left
+fig-width: 8
+fig-height: 6
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  warning = FALSE,
+  message = FALSE,
+  fig.width = 8,
+  fig.height = 6
+)
+
+library(tidyverse)
+library(patchwork)
+suppressPackageStartupMessages(library(GSVA))
+
+source(here::here("R/th17_pathway_network.R"))
+source(here::here("R/load_my_study.R"))
+```
+
+## What this notebook does, in plain words
+
+Notebook 06 measured Th17 gene sets with two methods, **ssGSEA** and **GSVA**,
+and found they agree closely: for the average set, the correlation between the
+two sets of scores is about 0.87. Notebook 07 then used **ssGSEA only** to
+answer two questions about the 26 "driver" pathways — which change between
+tumour and normal tissue (its section 4), and which move with the Th17 signal
+inside tumours (its section 5).
+
+"Averages agree" is not the same as "every answer agrees". This notebook re-runs
+both of 07's questions with **both** methods and asks, for each claim: does it
+survive the change of scorer?
+
+The short answer, before the detail:
+
+- **Section 4 of 07 survives.** Median agreement is high, the effect sizes line
+  up, and the same sets are flagged.
+- **Section 5 of 07 does not.** The one pathway that "clearly" moves with Th17
+  under ssGSEA (KEGG MAPK, negative) is flat under GSVA, and three other
+  pathways appear in its place. Neither list contains the other.
+
+This is not a bug in GSVA or in ssGSEA. It is what happens when one method reads
+"active" as a **rank** and the other as a **percentile**: for a pathway whose
+genes are high but bunched together, the two methods see different things. The
+honest conclusion is that section 5 of 07 described **one scoring method's view**
+of the data, not the biology.
+
+---
+
+## 1. The same data, the same panel
+
+Nothing new is loaded here: this is notebook 07's data and 07's 26-set panel.
+
+```{r data}
+study <- read_csv(here::here("my_study/tables/study_table.csv"), show_col_types = FALSE)
+expr  <- load_my_study()$genes          # genes x samples, log-scaled
+
+panel <- th17_driver_panel()
+sets  <- panel_gene_sets(panel, cache = here::here("my_study/tables/th17_panel_genes.csv"))
+
+dim(expr)
+length(sets)
+```
+
+The sample sets are copied from 07 so the two notebooks are strictly comparable:
+the 46 patients with both tissues (paired), and all 49 tumours (for the
+correlation).
+
+```{r samples}
+pairs <- study %>%
+  filter(sample_id %in% colnames(expr)) %>%
+  group_by(pair_id) %>%
+  filter(sum(tissue == "tumor") == 1, sum(tissue == "normal") == 1) %>%
+  ungroup()
+
+tum_ids <- pairs %>% filter(tissue == "tumor")  %>% arrange(pair_id) %>% pull(sample_id)
+nor_ids <- pairs %>% filter(tissue == "normal") %>% arrange(pair_id) %>% pull(sample_id)
+all_tum <- study %>% filter(tissue == "tumor", sample_id %in% colnames(expr)) %>% pull(sample_id)
+
+cat("paired patients:", length(tum_ids), "| tumours:", length(all_tum), "\n")
+```
+
+Now the two score matrices. `pathway_scores()` takes a `method` argument, so the
+only difference between the two lines below is the scorer.
+
+```{r scores}
+S <- list(
+  ssGSEA = pathway_scores(expr, sets, method = "ssgsea"),
+  GSVA   = pathway_scores(expr, sets, method = "gsva")
+)
+map_dbl(S, ~ nrow(.x))
+```
+
+| | ssGSEA | GSVA |
+|---|---|---|
+| Question | Are the set's genes near the front of *this* sample's own ranking? | After scaling each gene across samples, does the set stick out in this sample? |
+| What it uses | Order only | Order plus how far apart the values are |
+| In this notebook | 26 sets x 96 samples | 26 sets x 96 samples |
+
+---
+
+## 2. How well do the two methods agree, set by set?
+
+One number per set: the Spearman correlation of the ssGSEA scores with the GSVA
+scores across the 49 tumours. This repeats notebook 06's check, but on the
+26-set panel rather than the 80 TH17 sets.
+
+```{r agreement}
+agree <- tibble(
+  msigdb_name = rownames(S$ssGSEA),
+  r = map_dbl(msigdb_name, ~ cor(S$ssGSEA[.x, all_tum], S$GSVA[.x, all_tum],
+                                 method = "spearman")),
+  n_genes = lengths(sets[msigdb_name])
+) %>%
+  left_join(panel %>% select(msigdb_name, family, why), by = "msigdb_name")
+
+med_agree <- median(agree$r)
+worst     <- agree %>% slice_min(r, n = 1)
+n_below80 <- sum(agree$r < 0.80)
+```
+
+Median agreement is **r = `r round(med_agree, 2)`**; `r n_below80` of the 26
+sets fall below 0.80. The weakest is `r worst$why` (r = `r round(worst$r, 2)`).
+
+```{r fig-agree, fig.cap="Per-set agreement between ssGSEA and GSVA scores across the 49 tumours. The bar at 0.80 marks the sets where the two methods tell the same story in a clearly different way."}
+agree %>%
+  mutate(why = fct_reorder(why, r)) %>%
+  ggplot(aes(x = r, y = why, colour = r < 0.80)) +
+  geom_vline(xintercept = 0.80, linetype = 2, colour = "grey50") +
+  geom_segment(aes(x = 0, xend = r, yend = why), colour = "grey85") +
+  geom_point(size = 2.5) +
+  scale_colour_manual(values = c("FALSE" = "#3C5488", "TRUE" = "#E64B35"),
+                      labels = c("FALSE" = "r >= 0.80", "TRUE" = "r < 0.80"),
+                      name = NULL) +
+  labs(x = "Spearman r between ssGSEA and GSVA scores (49 tumours)", y = NULL,
+       title = paste0("Median agreement r = ", round(med_agree, 2),
+                      "; ", n_below80, " of 26 sets below 0.80")) +
+  theme_bw(base_size = 11) +
+  theme(legend.position = "bottom", axis.text.y = element_text(size = 8))
+```
+
+**What to take from this.** The average set agrees well. But agreement is not
+uniform: a handful of sets are scored quite differently by the two methods, and
+those are exactly the sets that decide the next two sections. So "the methods
+agree" cannot be used as a reason to run only one of them.
+
+---
+
+## 3. 07 section 4, both ways: which pathways differ between tumour and normal?
+
+Same test as 07: a **paired Wilcoxon** test on the 46 patients who have both a
+tumour and a normal sample, with Benjamini–Hochberg FDR across the 26 sets. The
+function below is the only test used in this notebook.
+
+```{r test-fn}
+# effect = mean(tumour score) - mean(normal score) for each set.
+# p = paired Wilcoxon signed-rank test on the 46 patients.
+paired_effect <- function(M) {
+  tibble(
+    msigdb_name = rownames(M),
+    effect = rowMeans(M[, tum_ids]) - rowMeans(M[, nor_ids]),
+    p = map_dbl(msigdb_name,
+                ~ wilcox.test(M[.x, tum_ids], M[.x, nor_ids], paired = TRUE)$p.value)
+  ) %>%
+    mutate(fdr = p.adjust(p, method = "BH"))
+}
+
+eff <- imap(S, ~ paired_effect(.x)) %>%
+  bind_rows(.id = "method") %>%
+  select(method, msigdb_name, effect, fdr) %>%
+  pivot_wider(names_from = method, values_from = c(effect, fdr)) %>%
+  left_join(panel %>% select(msigdb_name, family, why), by = "msigdb_name")
+```
+
+```{r agree-effect}
+r_eff <- cor(eff$effect_ssGSEA, eff$effect_GSVA, method = "spearman")
+
+counts <- tibble(
+  method = c("ssGSEA", "GSVA"),
+  n_fdr  = c(sum(eff$fdr_ssGSEA < 0.05), sum(eff$fdr_GSVA < 0.05)),
+  n_low  = c(sum(eff$fdr_ssGSEA < 0.05 & eff$effect_ssGSEA < 0),
+             sum(eff$fdr_GSVA   < 0.05 & eff$effect_GSVA   < 0))
+) %>%
+  mutate(n_high = n_fdr - n_low)
+
+th17_name <- "GSE27241_WT_VS_RORGT_KO_TH17_POLARIZED_CD4_TCELL_UP"
+rank_th17 <- tibble(
+  method = c("ssGSEA", "GSVA"),
+  rank = c(rank(-eff$effect_ssGSEA)[eff$msigdb_name == th17_name],
+           rank(-eff$effect_GSVA)[eff$msigdb_name == th17_name])
+)
+```
+
+```{r table-effect}
+counts %>% knitr::kable(caption = "How many of the 26 sets differ between tumour and normal (FDR < 0.05)")
+```
+
+```{r table-effect-full}
+eff %>%
+  arrange(effect_ssGSEA) %>%
+  transmute(`What it is` = why, Family = family,
+            `ssGSEA` = round(effect_ssGSEA, 3), `FDR (ssGSEA)` = signif(fdr_ssGSEA, 2),
+            `GSVA` = round(effect_GSVA, 3),   `FDR (GSVA)` = signif(fdr_GSVA, 2)) %>%
+  knitr::kable(caption = "Tumour minus normal score for each set, paired across 46 patients. Negative = higher in normal tissue.")
+```
+
+**Verdict for section 4: robust.** The two methods give the same ranking of sets
+(Spearman r = `r round(r_eff, 2)`), flag almost the same number
+(`r counts$n_fdr[1]` vs `r counts$n_fdr[2]` of 26), agree that nearly all of them
+are lower in tumour (`r counts$n_low[1]` vs `r counts$n_low[2]`), and both put
+the RORγt Th17 core at **rank `r rank_th17$rank[1]`** by effect. Whatever 07
+section 4 says about tumour versus normal tissue does not depend on the scorer.
+
+One caution stands, and no method fixes it: with this design you cannot separate
+"the pathway is less active" from "normal breast tissue contains more fat and
+stroma". 07 says so, and section 5 below shows how large that problem is.
+
+---
+
+## 4. 07 section 5, both ways: which pathways move with Th17 inside tumours?
+
+Same test as 07: **Spearman correlation** between each set's score and the RORγt
+Th17 core score, across the 49 tumours, with an approximate 95% range from the
+Fisher z-transform. As in 07, a set counts as "clear" when that range excludes
+zero.
+
+```{r link-fn}
+# Spearman rho between each set and the Th17 core, tumours only.
+# The 95% range is the usual Fisher z approximation (n = 49).
+link_th17 <- function(M) {
+  n <- length(all_tum)
+  tibble(
+    msigdb_name = rownames(M),
+    rho = map_dbl(msigdb_name, ~ cor(M[th17_name, all_tum], M[.x, all_tum],
+                                     method = "spearman")),
+    p = map_dbl(msigdb_name, ~ suppressWarnings(
+      cor.test(M[th17_name, all_tum], M[.x, all_tum],
+               method = "spearman", exact = FALSE)$p.value))
+  ) %>%
+    mutate(ci_low  = tanh(atanh(rho) - 1.96 / sqrt(n - 3)),
+           ci_high = tanh(atanh(rho) + 1.96 / sqrt(n - 3)),
+           clear   = ci_low > 0 | ci_high < 0,
+           fdr     = p.adjust(p, method = "BH"))
+}
+
+lk <- imap(S, ~ link_th17(.x)) %>%
+  bind_rows(.id = "method") %>%
+  filter(msigdb_name != th17_name) %>%
+  select(method, msigdb_name, starts_with("rho"), starts_with("ci_"), clear, fdr) %>%
+  pivot_wider(names_from = method,
+              values_from = c(rho, ci_low, ci_high, clear, fdr)) %>%
+  left_join(panel %>% select(msigdb_name, family, why), by = "msigdb_name") %>%
+  mutate(verdict = case_when(
+    clear_ssGSEA & clear_GSVA ~ "both methods",
+    clear_ssGSEA               ~ "ssGSEA only",
+    clear_GSVA                 ~ "GSVA only",
+    TRUE                       ~ "neither"
+  ))
+```
+
+This is the centrepiece of the notebook: one table, both methods, and a verdict
+column. Read the verdict column first.
+
+```{r table-link}
+lk %>%
+  arrange(rho_ssGSEA) %>%
+  transmute(`What it is` = why,
+            `ssGSEA rho` = round(rho_ssGSEA, 2),
+            `95% (ssGSEA)` = paste0(round(ci_low_ssGSEA, 2), " to ", round(ci_high_ssGSEA, 2)),
+            `GSVA rho` = round(rho_GSVA, 2),
+            `95% (GSVA)` = paste0(round(ci_low_GSVA, 2), " to ", round(ci_high_GSVA, 2)),
+            Verdict = verdict) %>%
+  knitr::kable(caption = "Spearman rho with the Th17 core score across 49 tumours. A set is 'clear' when its 95% range excludes zero.")
+```
+
+```{r link-counts}
+by_verdict <- lk %>% count(verdict) %>% complete(verdict = c("both methods", "ssGSEA only", "GSVA only", "neither"),
+                                                 fill = list(n = 0))
+rho_agree  <- cor(lk$rho_ssGSEA, lk$rho_GSVA, method = "spearman")
+ss_only    <- lk %>% filter(verdict == "ssGSEA only") %>% pull(why)
+gv_only    <- lk %>% filter(verdict == "GSVA only") %>% pull(why)
+mapk_ss    <- lk %>% filter(msigdb_name == "KEGG_MAPK_SIGNALING_PATHWAY") %>% pull(rho_ssGSEA)
+mapk_gv    <- lk %>% filter(msigdb_name == "KEGG_MAPK_SIGNALING_PATHWAY") %>% pull(rho_GSVA)
+```
+
+| | Result |
+|---|---|
+| Clear under **both** methods | `r by_verdict$n[by_verdict$verdict == "both methods"]` sets |
+| Clear under **ssGSEA only** | `r by_verdict$n[by_verdict$verdict == "ssGSEA only"]` — `r paste(ss_only, collapse = "; ")` |
+| Clear under **GSVA only** | `r by_verdict$n[by_verdict$verdict == "GSVA only"]` — `r paste(gv_only, collapse = "; ")` |
+| Neither | `r by_verdict$n[by_verdict$verdict == "neither"]` |
+| Agreement between the two 25-value rho vectors | Spearman r = `r round(rho_agree, 2)` |
+
+```{r fig-link, fig.cap="Each point is one pathway. x = its correlation with the Th17 core score under ssGSEA, y = the same under GSVA. Points on the diagonal are scored the same by both methods; points far off it are not. Shades show the three pathways that clear in one method only.", fig.height=6, fig.width=8}
+lk %>%
+  ggplot(aes(x = rho_ssGSEA, y = rho_GSVA)) +
+  geom_hline(yintercept = 0, colour = "grey70") +
+  geom_vline(xintercept = 0, colour = "grey70") +
+  geom_abline(slope = 1, intercept = 0, linetype = 2, colour = "grey50") +
+  geom_point(aes(colour = verdict), size = 2.6, alpha = 0.85) +
+  geom_text(data = lk %>% filter(verdict != "neither"),
+            aes(label = why), size = 2.6, hjust = -0.08, vjust = -0.5,
+            colour = "grey20", check_overlap = TRUE) +
+  scale_colour_manual(values = c("both methods" = "#00A087", "ssGSEA only" = "#E64B35",
+                                 "GSVA only" = "#3C5488", "neither" = "grey65"),
+                      name = "Verdict", drop = FALSE) +
+  coord_cartesian(xlim = c(-0.65, 0.65), ylim = c(-0.65, 0.65)) +
+  labs(x = "Spearman rho with Th17 core, ssGSEA", y = "Spearman rho with Th17 core, GSVA",
+       title = "The two methods do not agree on which pathways move with Th17") +
+  theme_bw(base_size = 12) +
+  theme(legend.position = "bottom")
+```
+
+**Verdict for section 5: not robust.** Read the numbers:
+
+- The pathway 07 reports as its main result, **KEGG MAPK**, has
+  rho = `r round(mapk_ss, 2)` under ssGSEA and `r round(mapk_gv, 2)` under GSVA.
+  It is negative and clear in one method and flat in the other.
+- The pathways that clear under GSVA (the PI3K/AKT/mTOR sets) are positive and
+  were not flagged under ssGSEA.
+- **No pathway clears under both methods.** So 07 section 5 has no result that
+  is independent of the scoring choice, and its recommendation to read MAPK as
+  "running the other way" from the introduction is not supported by these data.
+
+**Why the two methods can disagree this much.** Both use the same gene lists and
+the same samples, so the disagreement is not sampling noise; it is a difference
+in what "high" means. ssGSEA asks whether a set's genes sit near the front of
+that sample's ranking, and ignores the size of the gaps. GSVA first rescales
+each gene across samples, then asks whether the set sticks out in this sample.
+For a broad, 267-gene cascade like KEGG MAPK, many genes are moderately high in
+most tumours — ranks look similar everywhere, but the rescaling can move the set
+in a different direction. Large, generic sets are the ones most likely to
+disagree, and they are also the ones most sensitive to tissue composition, which
+is the next section.
+
+---
+
+## 5. Is this tumour composition rather than pathway biology?
+
+07 already noticed the problem: normal breast tissue contains much more fat than
+tumour tissue (ADIPOQ is 6.4 log units higher), and fat dilutes everything else.
+That matters more here than in 07 section 4, because section 5 uses **tumours
+only** — so any fat still present inside tumour samples becomes a variable.
+
+```{r markers}
+marker_genes <- c(Fat_ADIPOQ = "ADIPOQ", Immune_PTPRC = "PTPRC",
+                  Tcell_CD3E = "CD3E", Epithelial_KRT8 = "KRT8")
+
+mk <- tibble(
+  marker = names(marker_genes),
+  gene = unname(marker_genes),
+  rho_with_th17_ssGSEA = map_dbl(gene, ~ cor(S$ssGSEA[th17_name, all_tum],
+                                             expr[.x, all_tum], method = "spearman")),
+  rho_with_th17_GSVA   = map_dbl(gene, ~ cor(S$GSVA[th17_name, all_tum],
+                                             expr[.x, all_tum], method = "spearman"))
+)
+
+mk %>% mutate(across(where(is.numeric), ~ round(.x, 2))) %>%
+  knitr::kable(caption = "Spearman correlation of the Th17 core score with tissue marker genes, across the 49 tumours")
+```
+
+The Th17 core score is correlated with the fat marker at rho =
+`r round(mk$rho_with_th17_ssGSEA[1], 2)`, and barely at all with the immune
+markers. So inside the tumours, a high "Th17 score" means **less fat/stroma**,
+as much as more Th17.
+
+A cheap way to see how much this matters: recompute each correlation after
+removing what the two composition markers can explain. This is a **partial
+correlation** — correlate what is left of both scores after regressing each on
+ADIPOQ and CD3E.
+
+```{r partial}
+# Partial Spearman correlation of two scores, controlling for the marker genes.
+partial_rho <- function(x, y, z) {
+  rx <- residuals(lm(x ~ z))
+  ry <- residuals(lm(y ~ z))
+  cor(rx, ry, method = "spearman")
+}
+Z <- t(expr[c("ADIPOQ", "CD3E"), all_tum])
+
+watch <- c("KEGG_MAPK_SIGNALING_PATHWAY",
+           "HALLMARK_PI3K_AKT_MTOR_SIGNALING",
+           "KEGG_MTOR_SIGNALING_PATHWAY",
+           "BIOCARTA_MTOR_PATHWAY")
+
+adj <- lk %>%
+  filter(msigdb_name %in% watch) %>%
+  transmute(
+    msigdb_name,
+    `What it is` = why,
+    `ssGSEA raw`      = round(rho_ssGSEA, 2),
+    `ssGSEA adjusted` = round(map_dbl(msigdb_name, ~ partial_rho(S$ssGSEA[th17_name, all_tum],
+                                                                 S$ssGSEA[.x, all_tum], Z)), 2),
+    `GSVA raw`        = round(rho_GSVA, 2),
+    `GSVA adjusted`   = round(map_dbl(msigdb_name, ~ partial_rho(S$GSVA[th17_name, all_tum],
+                                                                 S$GSVA[.x, all_tum], Z)), 2)
+  )
+
+adj %>% select(-msigdb_name) %>%
+  knitr::kable(caption = "Correlation with the Th17 core score before and after adjusting for fat (ADIPOQ) and T-cell content (CD3E)")
+```
+
+```{r fig-partial, fig.cap="Before-and-after view of the four pathways that either cleared, or were close to clearing, in one method. Grey line = raw correlation with the Th17 core; coloured point = same after removing fat and T-cell content.", fig.height=4}
+adj %>%
+  select(msigdb_name, `What it is`, starts_with("ssGSEA"), starts_with("GSVA")) %>%
+  pivot_longer(-c(msigdb_name, `What it is`)) %>%
+  separate(name, into = c("method", "stage"), sep = " ") %>%
+  mutate(`What it is` = fct_reorder(`What it is`, value)) %>%
+  ggplot(aes(y = `What it is`, x = value, colour = method)) +
+  geom_vline(xintercept = 0, colour = "grey50") +
+  geom_line(aes(group = `What it is`), colour = "grey80") +
+  geom_point(aes(shape = stage), size = 3) +
+  scale_shape_manual(values = c(raw = 1, adjusted = 16), name = NULL) +
+  labs(x = "Spearman rho with the Th17 core score (49 tumours)", y = NULL,
+       title = "Adjusting for tissue composition does not rescue the MAPK result") +
+  theme_bw(base_size = 11) +
+  theme(legend.position = "bottom")
+```
+
+```{r adj-values}
+adj_long <- adj %>%
+  pivot_longer(-c(msigdb_name, `What it is`), names_to = "col", values_to = "rho") %>%
+  separate(col, into = c("method", "stage"), sep = " ")
+
+# Look up one adjusted or raw value by set name, method and stage.
+a <- function(set, method, stage) {
+  adj_long %>%
+    filter(msigdb_name == set, method == .env$method, stage == .env$stage) %>%
+    pull(rho)
+}
+
+mapk_set <- "KEGG_MAPK_SIGNALING_PATHWAY"
+pi3k_set <- "HALLMARK_PI3K_AKT_MTOR_SIGNALING"
+```
+
+**What this shows.** Adjusting for fat and T-cell content makes the PI3K/mTOR
+correlations **stronger**, under both methods: Hallmark PI3K AKT mTOR goes
+`r a(pi3k_set, "ssGSEA", "raw")` → `r a(pi3k_set, "ssGSEA", "adjusted")` with
+ssGSEA and `r a(pi3k_set, "GSVA", "raw")` → `r a(pi3k_set, "GSVA", "adjusted")`
+with GSVA. So composition was **hiding** part of that signal. KEGG MAPK barely
+moves: `r a(mapk_set, "ssGSEA", "raw")` → `r a(mapk_set, "ssGSEA", "adjusted")`
+with ssGSEA and `r a(mapk_set, "GSVA", "raw")` → `r a(mapk_set, "GSVA", "adjusted")`
+with GSVA.
+
+So this dataset really does have a composition problem, and section 4 of 07 was
+right to warn about it. But composition is **not** the explanation for the MAPK
+result: whether that result exists at all is decided by the scorer, before you
+ever adjust for fat.
+
+Two honest limits. Adjusting for two marker genes is a blunt instrument; a proper
+composition estimate (cell-type deconvolution, or the top axis of a marker-gene
+PCA) would be the better version of this check. And with n = 49, each of these
+correlations still carries a range roughly 0.3 wide, so treat all of section 4
+and 5 of this notebook as screening, not as confirmatory tests.
+
+---
+
+## 6. Verdict: which claims in 07 survive?
+
+Every substantive claim in notebook 07, and whether a change of scoring method
+would change it.
+
+| Claim in notebook 07 | Depends on the scorer? | Verdict |
+|---|---|---|
+| §4: most panel sets are lower in tumour than in normal tissue | Yes | **Robust.** `r counts$n_low[1]` vs `r counts$n_low[2]` of 26 lower, same ranking of sets (r = `r round(r_eff, 2)`) |
+| §4: the RORγt Th17 core is the one set clearly higher in tumours | Yes | **Robust.** Rank `r rank_th17$rank[1]` by effect under both methods |
+| §4 caution: normal tissue is fattier (ADIPOQ 6.4 log units) | No | **Holds.** One gene, one comparison, no scorer involved |
+| §5: "only KEGG MAPK clearly moves with the Th17 core", rho = −0.41, negative | Yes | **Does not survive.** `r round(mapk_ss, 2)` (ssGSEA) vs `r round(mapk_gv, 2)` (GSVA) |
+| §5: no other pathway moves with Th17 | Yes | **Does not survive.** `r by_verdict$n[by_verdict$verdict == "GSVA only"]` PI3K/mTOR sets clear under GSVA only |
+| §6: ~32 lines at Jaccard ≥ 0.10, one hub, Th17 core isolated | No | **Unaffected.** Built from gene lists, not from sample scores — but see the size caveat below |
+| §7: the introduction's argument as a diagram | No | **Unaffected.** Drawn from your text; no data |
+
+Two things this table does not settle, which are worth a line each in your
+thesis:
+
+- **The gene-overlap network (§6) is independent of the scorer but not of set
+  size.** Jaccard penalises large sets, so broad Hallmark sets rarely connect
+  while small focused sets (IL-1, IL-6, NF-κB BioCarta and WikiPathways) become
+  the hubs. A hypergeometric test per pair with FDR — what the Cytoscape
+  EnrichmentMap plug-in uses — is the more standard choice.
+- **Section 5 of 07 needed only one clear pathway out of 25, and that pathway's
+  FDR was 0.048.** Numbers that close to the line move when anything about the
+  analysis changes, which is exactly what happened here.
+
+**If you want one sentence for the thesis:** "Pathway-level scores in this
+dataset agree on which programmes differ between tumour and normal tissue, but
+not on which programmes co-vary with the Th17 core inside tumours; that question
+needs either a larger sample or a pre-specified, single hypothesis."
+
+---
+
+## 7. How to check my work
+
+Every number above is one line of R away, and none of them need a full re-run if
+you change one thing at a time.
+
+- **One line changes the whole notebook.** `pathway_scores(expr, sets, method = "gsva")`
+  vs `method = "ssgsea"`. Nothing else differs between the two columns.
+- **Median agreement between methods: r = `r round(med_agree, 2)`.** If you
+  re-run and get something far from 0.87, the wrong matrix is being scored.
+- **Two numbers to compare directly.** KEGG MAPK rho with the Th17 core:
+  `r round(mapk_ss, 2)` under ssGSEA, `r round(mapk_gv, 2)` under GSVA. Hallmark
+  PI3K AKT mTOR: `r a(pi3k_set, "ssGSEA", "raw")` under ssGSEA,
+  `r a(pi3k_set, "GSVA", "raw")` under GSVA.
+- **The verdict counts.** `both methods` = `r by_verdict$n[by_verdict$verdict == "both methods"]`,
+  `ssGSEA only` = `r by_verdict$n[by_verdict$verdict == "ssGSEA only"]`,
+  `GSVA only` = `r by_verdict$n[by_verdict$verdict == "GSVA only"]`,
+  `neither` = `r by_verdict$n[by_verdict$verdict == "neither"]`.
+- **The composition number.** `cor(S$ssGSEA[th17_name, all_tum], expr["ADIPOQ", all_tum], method = "spearman")`
+  should be about `r round(mk$rho_with_th17_ssGSEA[1], 2)`.
+- **What would catch me being wrong.** If a pathway cleared under *both* methods,
+  the verdict column would say so and section 4's conclusion would need
+  rewriting. Check the verdict column before trusting the paragraph below it —
+  and if it ever lists a set under "both methods", believe that one.
+
+The scripts `my_study/gsva_vs_ssgsea_07_check.R` and
+`my_study/gsva_vs_ssgsea_07_extra.R` reproduce the same numbers outside Quarto,
+which is useful if you want to change something without re-rendering.
+
+---
+
+## Choices made
+
+1. **A separate notebook for the check, not a section inside 07.** 07 tells the
+   story; this one audits it, and the same audit applies to notebook 05 and to
+   the group project.
+   *Alternative:* a section 5b inside 07 (self-contained, but 07 would then both
+   make a claim and undermine it, and the check could not be reused).
+
+2. **The same 26-set panel and the same samples as 07.**
+   *Alternative:* re-run notebook 06's full set of 80 TH17 sets, which tests the
+   method comparison more broadly but does not tell you whether 07's conclusions
+   survive.
+
+3. **"Clear" judged with the same rule as 07: a 95% Fisher z range that excludes
+   zero.** Keeping the rule identical means the only change between the two
+   columns is the scorer.
+   *Alternative:* judge by FDR < 0.05, which is stricter and would leave KEGG
+   MAPK (FDR 0.048) on the borderline under ssGSEA as well.
+
+4. **The verdict rule: a pathway counts only if it clears under both methods.**
+   *Alternative:* average the ssGSEA and GSVA score matrices and test the
+   average, which invents a third quantity that hides the disagreement instead
+   of reporting it.
+
+5. **Composition checked by partial correlation, adjusting for ADIPOQ and CD3E.**
+   *Alternative:* cell-type deconvolution (e.g. `quantiseqr`, `CIBERSORTx`) or
+   the first axis of a marker-gene PCA, which estimate composition from many
+   genes rather than two.
+
+6. **Both methods reported side by side, never one alone.** ssGSEA stays as the
+   default in `pathway_scores()` because 06 and 07 use it.
+   *Alternative:* switch the whole study to GSVA, which would make 07's section 5
+   result disappear and 05's clinical associations shift without any gain in
+   evidence.
+
+7. **No set dropped, no extra filtering, nothing tuned.** All 26 sets, no
+   minimum score, no threshold chosen after seeing the result.
+   *Alternative:* drop KEGG MAPK for being broad (267 genes) and unstable between
+   methods — which is a defensible conclusion, but it should be a stated decision
+   rather than a hidden filter.

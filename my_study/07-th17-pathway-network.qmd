@@ -1,0 +1,578 @@
+---
+title: "Th17 driver pathways — checking the introduction, then a pathway network"
+subtitle: "Which MSigDB pathways carry the signals in the introduction, how they relate, and how to draw it"
+author: "Benn-lab"
+date: "`r Sys.Date()`"
+format: html
+toc: true
+toc-depth: 2
+toc-location: left
+fig-width: 8
+fig-height: 6
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  warning = FALSE,
+  message = FALSE,
+  fig.width = 8,
+  fig.height = 6
+)
+
+library(tidyverse)
+library(patchwork)
+library(GSVA)
+library(igraph)
+
+source(here::here("R/th17_pathway_network.R"))
+source(here::here("R/build_study_table.R"))
+source(here::here("R/load_my_study.R"))
+```
+
+## What this notebook does, in plain words
+
+Your introduction makes a chain of claims: cytokines (IL-17, IL-6, TGF-β and
+others) switch on signalling pathways (NF-κB, MAPK, JAK-STAT3, PI3K-AKT-mTOR),
+which shape Th17 cells, which in turn change the tumour. This notebook does
+four things:
+
+1. **Checks the introduction** against the papers you cite (section 2).
+2. **Finds the signalling pathways in MSigDB** (the gene-set library from
+   notebook 06) and explains where each kind of set lives (section 3).
+3. **Asks whether those pathways are active in your tumours**, and whether
+   they move together with the Th17 signal (sections 4 and 5).
+4. **Draws the pathways as a network**, two ways: a picture of how the gene
+   lists overlap, and your introduction's argument as a diagram (sections 6
+   and 7).
+
+A word of caution before we start: a **network** in this notebook is a picture
+of relationships, not a proof of cause. Notebook 06 already showed that C7 sets
+describe what Th17 cells *are*. The signals in your introduction live in other
+parts of MSigDB, and the links between pathways come from shared genes, not
+from measured "A switches on B" events.
+
+---
+
+## 1. Load the data
+
+```{r data}
+study <- read_csv(here::here("my_study/tables/study_table.csv"), show_col_types = FALSE)
+expr  <- load_my_study()$genes     # genes in rows, samples in columns, log-scaled
+```
+
+`expr` holds the same log-scaled RNA-seq values as notebook 06 (about 24,800
+genes in 96 samples). The `study` table says which samples are tumour and
+which are normal, and which two samples come from the same patient (`pair_id`).
+
+---
+
+## 2. Your introduction, checked
+
+Each claim below is compared with the source you cite. I could search for and
+read the **abstract or search snippets** for most of them, not the full papers.
+Treat the status as a starting point, and check the exact sentence yourself.
+
+| # | Claim in your introduction | Cited source | What I found | Status |
+|---|---|---|---|---|
+| 1 | Th17 development is driven by TGF-β, IL-6, IL-1β and IL-23, with STAT3 and RORγt as transcription factors | Karpisheh et al., 2022 | A 2022 review, *The role of Th17 cells in the pathogenesis and treatment of breast cancer* (Cancer Cell Int), exists and matches the title. I did not read the lineage section. | **Probably right, check the page.** IL-23 is usually described as *expanding and stabilising* Th17 cells rather than starting them (Veldhoen 2006 and Ghoreschi 2010, from memory, not checked here). Say "maintained" for IL-23. |
+| 2 | Th17 cells make IL-17, IL-21 and IL-22 | (none) | Textbook fact | **Right.** A citation would help. |
+| 3 | Higher tumour-infiltrating Th17 is linked to faster proliferation, angiogenesis, metastasis and progression | Popović et al., 2023; Shibabaw et al., 2023 | **Shibabaw 2023 says the opposite for two of these.** Its text reads: *"Th-17 cells are positively related to IL-6, IL-1β, and IL-17 expression and **negatively correlated with increased metastatic lymph nodes and tumor cell angiogenesis**."* It also calls the evidence "contradictory". Popović 2023 measured **IL-17A** (not Th17 cell counts) and found it linked to Ki-67 (a proliferation marker), grade and lymph-node involvement, and also says the evidence is mixed. | **Overstated, and partly contradicted by a cited source.** Rewrite as "mixed evidence", and check that the claim is about cells or about the cytokine IL-17A. |
+| 4 | IL-17 binds IL-17RA/IL-17RC and activates NF-κB and MAPK, raising CXCL8, MMPs and VEGF | Popović 2023; Shibabaw 2023 | The receptor and pathway biology is well established across many cell types. The specific CXCL8, MMP and VEGF link in breast tumours is not confirmed by the snippets I could read. | **Mechanism right; breast-specific link to check.** Also fix the typo "MMPS" (use MMP2 / MMP9, whichever you mean). |
+| 5 | IL-6/JAK/STAT3 skews the Th17/Treg balance towards progression | Chen et al., 2022; Manore et al., 2022 | Both papers exist. Chen 2022 is an IL-6 and breast cancer review (Frontiers in Oncology), and Manore 2022 is an IL-6/JAK/STAT3 review on breast cancer metastasis. The specific Th17/Treg statement was not confirmed. | **Plausible; check the sentence.** A closer source for the Th17/Treg axis in breast cancer is Seif et al., 2023 (*Mol Ther Oncolytics*, PMC9922830), which I found in search. |
+| 6 | PI3K/AKT/mTOR drives Th17 differentiation and tumour-cell survival | Bailey et al., 2014; He et al., 2021 | I could **not** find He et al., 2021. I could not confirm Bailey 2014 in this search. The mechanism is supported by Nagai et al., 2013 (*Ann NY Acad Sci*, "Role of PI3K/Akt and mTOR complexes in Th17 cell differentiation"). | **Mechanism supported; two of your citations unverified.** Consider citing Nagai 2013 for the Th17 part. |
+| 7 | Xing et al., 2023 | Xing et al., 2023 | Not found in search. The citation in your text also has a missing closing bracket: "(...Xing et al., 2023 Through the production..." | **Unverified.** Check the reference and fix the bracket. |
+
+**Bottom line for your thesis.** The overall storyline (cytokines → signalling
+→ Th17 → tumour) is reasonable and matches the literature. Two places need work
+before you submit: claim 3 (the cited source partly says the opposite) and
+claim 6 (two citations I could not confirm). Claim 1 needs one correction about IL-23.
+
+---
+
+## 3. Where the signalling pathways live in MSigDB
+
+MSigDB groups its gene sets into collections. The ones that matter here:
+
+- **C7 "immunologic signatures"** — gene lists from immune experiments, named
+  after the experiment. Example: `GSE27241_WT_VS_RORGT_KO_TH17_POLARIZED_CD4_TCELL_UP`
+  is "genes that drop when the Th17 master factor RORγt is removed". This tells
+  you what a Th17 cell *looks like*. It is **not** a signalling pathway.
+- **H "Hallmark"** — 50 broad, curated sets (for example
+  `HALLMARK_IL6_JAK_STAT3_SIGNALING`). Easy to read, good for a first look.
+- **C2 "curated"** — sets from pathway databases: KEGG (Kyoto), Reactome,
+  WikiPathways, NCI-PID and BioCarta. These are the closest to the signalling
+  maps in your introduction.
+
+For the record, the 80 "TH17" sets used in notebook 06 are 78 from C7, plus one
+from C2 (a WikiPathways set, `WP_TH17_CELL_DIFFERENTIATION_PATHWAY`) and one from C8.
+Notebook 06 does say "a few C8/C2 also match", so this is a detail, not an error.
+
+We build a **panel** of 26 sets: about two or three per signal in your
+introduction. Each set was chosen by name and by what it describes, not by
+how well it fits the data.
+
+```{r panel}
+panel <- th17_driver_panel()
+# First run loads MSigDB and saves the panel's gene lists; later runs read the CSV
+sets  <- panel_gene_sets(panel, cache = here::here("my_study/tables/th17_panel_genes.csv"))
+write_csv(panel, here::here("my_study/tables/th17_driver_panel.csv"))   # the panel, for your records
+
+panel %>%
+  mutate(genes_in_set = lengths(sets[msigdb_name]),
+         genes_in_our_data = vapply(sets[msigdb_name],
+                                    function(s) sum(s %in% rownames(expr)), integer(1))) %>%
+  select(Family = family, `MSigDB set` = msigdb_name, `What it is` = why,
+         `Genes in set` = genes_in_set, `Genes we measure` = genes_in_our_data) %>%
+  knitr::kable(caption = "The 26 MSigDB sets in the Th17 driver panel")
+```
+
+**Reading the table.** "Genes we measure" is how many of the set's genes are in
+our RNA-seq data. A set needs enough measured genes to give a stable score
+(notebook 06 used at least 10). Every set here passes.
+
+---
+
+## 4. Are these pathways active in tumours compared with normal tissue?
+
+**What a score means.** For each sample, ssGSEA (the same method as notebook 06)
+gives one number per set. A bigger number means "the genes in this set sit
+higher in this sample's ranking of all genes".
+
+We score every sample, then compare each set's score in the 46 patients who
+have **both** a tumour and a normal sample. This is a **paired** comparison
+(each patient is their own control). Notebook 06 compared the two groups
+without pairing, so its numbers will differ slightly.
+
+```{r scores}
+scores <- pathway_scores(expr, sets)     # 26 sets x 96 samples
+
+pairs <- study %>%
+  filter(sample_id %in% colnames(expr)) %>%
+  group_by(pair_id) %>%
+  filter(sum(tissue == "tumor") == 1, sum(tissue == "normal") == 1) %>%
+  ungroup()
+
+tum_ids <- pairs %>% filter(tissue == "tumor")  %>% arrange(pair_id) %>% pull(sample_id)
+nor_ids <- pairs %>% filter(tissue == "normal") %>% arrange(pair_id) %>% pull(sample_id)
+stopifnot(length(tum_ids) == length(nor_ids))
+cat("Patients with both tissues:", length(tum_ids), "\n")
+
+# All tumour samples (not just pairs), for the Th17 link in section 5
+all_tum <- study %>% filter(tissue == "tumor", sample_id %in% colnames(expr)) %>% pull(sample_id)
+
+effect <- tibble(
+  msigdb_name = rownames(scores),
+  effect = rowMeans(scores[, tum_ids]) - rowMeans(scores[, nor_ids]),
+  p = map_dbl(rownames(scores), ~ wilcox.test(scores[.x, tum_ids], scores[.x, nor_ids],
+                                             paired = TRUE)$p.value)
+) %>%
+  mutate(fdr = p.adjust(p, method = "BH"))
+```
+
+```{r effect-table}
+effect %>%
+  left_join(panel %>% select(msigdb_name, family, why), by = "msigdb_name") %>%
+  arrange(effect) %>%
+  transmute(Family = family, `What it is` = why, `Tumour minus normal` = round(effect, 3),
+            `p (paired)` = formatC(p, format = "e", digits = 1),
+            `FDR` = formatC(fdr, format = "e", digits = 1)) %>%
+  knitr::kable(caption = "Tumour minus normal ssGSEA score, paired across 46 patients. Negative = higher in normal tissue.")
+```
+
+```{r effect-counts}
+n_sig_lower  <- sum(effect$fdr < 0.05 & effect$effect < 0)
+n_sig_higher <- sum(effect$fdr < 0.05 & effect$effect > 0)
+```
+
+At FDR < 0.05, **`r n_sig_lower` of the `r nrow(effect)` sets are lower in
+tumour** and **`r n_sig_higher` are higher** (the RORγt Th17 core and the
+PI3K-AKT-mTOR Hallmark set).
+
+### A caution before you read the table
+
+Most panel sets come out **lower in tumour** than in normal tissue. That could
+mean less immune or inflammatory biology in tumours. It could also mean that
+normal breast tissue contains more fat and stroma, which dilutes the tumour
+signal. A quick check with tissue marker genes:
+
+```{r composition}
+markers <- c(Fat = "ADIPOQ", Epithelial = "KRT8", Immune = "PTPRC",
+             T_cell = "CD3E", RORC_Th17 = "RORC")
+comp <- tibble(
+  marker = names(markers),
+  gene = unname(markers),
+  tumour_median = map_dbl(markers, ~ median(expr[.x, tum_ids])),
+  normal_median = map_dbl(markers, ~ median(expr[.x, nor_ids]))
+)
+adipo <- comp %>% filter(marker == "Fat")
+
+comp %>%
+  mutate(across(where(is.numeric), ~ round(.x, 2))) %>%
+  knitr::kable(caption = "Median log-expression of tissue marker genes in the 46 paired tumour and normal samples. A fat marker (ADIPOQ) that is much higher in normal tissue would point to composition, not biology.")
+```
+
+In this dataset the fat marker ADIPOQ is `r round(adipo$normal_median - adipo$tumour_median, 1)`
+log units higher in normal tissue, so normal breast tissue is much fattier, and
+fat dilutes everything else. The immune markers point the other way: CD3E and
+PTPRC are slightly *higher* in tumours. So "immune signal is diluted in
+tumours" is not the whole story. Treat section 4 as **descriptive** (which
+pathways differ), not as an explanation (why they differ), and do not read it
+as "Th17 pathways are switched off in tumours".
+
+---
+
+## 5. Which pathways move with Th17 inside tumours?
+
+Next question, the one closer to your thesis: across the **49 tumours alone**,
+which pathways are high in the tumours where the Th17 core is high? We use the
+RORγt set from section 3 as the Th17 score. **Spearman correlation** measures
+whether two scores rise and fall together (+1 = always together, −1 =
+opposite, 0 = no link). It uses ranks, so it does not assume a straight-line
+relationship.
+
+```{r th17-link}
+th17_name <- "GSE27241_WT_VS_RORGT_KO_TH17_POLARIZED_CD4_TCELL_UP"
+n_t <- length(all_tum)
+
+link <- tibble(msigdb_name = rownames(scores)) %>%
+  rowwise() %>%
+  mutate(
+    rho = cor(scores[th17_name, all_tum], scores[msigdb_name, all_tum], method = "spearman"),
+    p   = cor.test(scores[th17_name, all_tum], scores[msigdb_name, all_tum],
+                   method = "spearman", exact = FALSE)$p.value,
+    # approximate 95% range for rho (Fisher z-transform)
+    ci_low  = tanh(atanh(rho) - 1.96 / sqrt(n_t - 3)),
+    ci_high = tanh(atanh(rho) + 1.96 / sqrt(n_t - 3))
+  ) %>%
+  ungroup() %>%
+  mutate(fdr = p.adjust(p, method = "BH")) %>%
+  left_join(panel %>% select(msigdb_name, family, why), by = "msigdb_name")
+```
+
+```{r link-summary}
+mapk <- link %>% filter(msigdb_name == "KEGG_MAPK_SIGNALING_PATHWAY")
+n_clear <- sum(link$msigdb_name != th17_name & (link$ci_low > 0 | link$ci_high < 0))
+clear_names <- link %>% filter(msigdb_name != th17_name, ci_low > 0 | ci_high < 0) %>% pull(why)
+```
+
+```{r fig-link, fig.cap="Spearman correlation of each panel pathway with the Th17 core score, across the 49 tumours. Bars are 95% ranges (approximate). The Th17 core itself is 1 by definition and is shown for reference.", fig.height=7}
+link %>%
+  filter(msigdb_name != th17_name) %>%
+  mutate(why = fct_reorder(why, rho)) %>%
+  ggplot(aes(x = rho, y = why, colour = family)) +
+  geom_vline(xintercept = 0, colour = "grey50") +
+  geom_segment(aes(x = ci_low, xend = ci_high, y = why, yend = why), linewidth = 0.5) +
+  geom_point(size = 2.5) +
+  scale_colour_manual(values = family_colours(), name = "Family") +
+  guides(colour = guide_legend(nrow = 3)) +
+  labs(x = "Spearman rho with the Th17 core score (tumours only)", y = NULL,
+       title = paste0("Only ", n_clear, " of ", nrow(link) - 1,
+                      " pathways clearly move with Th17 in tumours"),
+       subtitle = paste0("n = ", n_t, " tumours; bars are approximate 95% ranges")) +
+  theme_bw(base_size = 11) +
+  theme(legend.position = "bottom", axis.text.y = element_text(size = 8))
+```
+
+```{r link-table}
+link %>%
+  filter(msigdb_name != th17_name) %>%
+  arrange(desc(abs(rho))) %>%
+  transmute(`What it is` = why, rho = round(rho, 2),
+            `95% range` = paste0(round(ci_low, 2), " to ", round(ci_high, 2)),
+            `p` = formatC(p, format = "e", digits = 1), FDR = formatC(fdr, format = "e", digits = 1)) %>%
+  head(10) %>%
+  knitr::kable(caption = "The 10 pathways with the strongest link (up or down) to the Th17 core score, tumours only")
+```
+
+**The main result.** `r n_clear` pathway(s) clearly move with the Th17 core
+(95% range excludes zero): `r paste(clear_names, collapse = "; ")`. The KEGG
+MAPK cascade has rho = `r round(mapk$rho, 2)` (range
+`r round(mapk$ci_low, 2)` to `r round(mapk$ci_high, 2)`, FDR
+`r formatC(mapk$fdr, format = "f", digits = 3)`). Tumours with more Th17 signal
+have **less** MAPK signal. Your introduction links IL-17 to MAPK
+*activation*, so this runs the other way. Three things could explain it: the
+KEGG MAPK set is very broad (267 genes, many unrelated to IL-17); tumour
+make-up (section 4) is a confounder; and with 49 tumours this is one result
+to check, not a finding to build on. Do not write it up as "MAPK suppresses Th17".
+
+**How to read the ranges.** With 49 tumours, a correlation has to be about
+|rho| > 0.28 before its p-value drops below 0.05. Anything smaller is hard to
+tell from noise. Look at the ranges as well as the points. A pathway whose
+range crosses zero is not a clear partner of Th17, however big its point
+looks.
+
+### Does this depend on the scoring method?
+
+Yes, and that matters. Notebook 08 reruns this section with **GSVA** instead of
+ssGSEA: KEGG MAPK goes from rho = −0.41 to −0.02, while three PI3K/AKT/mTOR
+sets become the ones whose range excludes zero. **No pathway clears under both
+methods.** So the paragraphs above describe what ssGSEA sees, not a result that
+survives a change of scorer. Read section 5 as exploratory, and read notebook 08
+before quoting it. Section 4, by contrast, does survive the switch: the ranking
+of the 26 tumour-vs-normal effects is the same under both methods.
+
+---
+
+## 6. The network
+
+### Idea
+
+Each dot is one MSigDB set from the panel. Two dots are joined by a line when
+their **gene lists overlap**. The overlap is measured with the **Jaccard index**:
+
+> Jaccard = genes the two sets share ÷ genes that are in either set
+
+- 0 = nothing shared; 1 = identical lists.
+- Example: if set A has 200 genes, set B has 100, and 10 genes are in both, then
+  Jaccard = 10 ÷ (200 + 100 − 10) = 0.033.
+
+You can check any single value with three lines of R (see "How to check my
+work" below). The Jaccard measure is standard for comparing gene sets. The
+Cytoscape *EnrichmentMap* plug-in uses a similar idea.
+
+**What the lines mean.** Two pathways joined by a line share genes, so
+their activity will tend to rise and fall together. This is shared
+biology, not proof that one signal controls the other. For example, the
+IL-6 and NF-κB sets share genes because both respond to the same
+inflammatory stimuli.
+
+### Choosing the line threshold
+
+If we draw a line for every shared gene, the picture is a tangle. We only keep
+pairs above a threshold. Here is how the number of lines changes:
+
+```{r threshold}
+J <- jaccard_matrix(sets)
+off <- J[upper.tri(J)]
+
+tibble(
+  `Minimum Jaccard` = c(0.05, 0.10, 0.15, 0.20, 0.30),
+  `Lines (edges)` = map_int(`Minimum Jaccard`, ~ sum(off >= .x)),
+  `Sets with no line` = map_int(`Minimum Jaccard`, function(t) {
+    g <- build_overlap_graph(sets, panel, t)
+    sum(degree(g) == 0)
+  })
+) %>%
+  knitr::kable(caption = "How the number of lines and unconnected sets depends on the threshold (26 sets)")
+```
+
+We use **0.10**. It keeps about 30 lines and still shows the main clusters
+without many isolated dots. Lower values tangle the picture, and higher values
+drop real neighbours. Try 0.05 and 0.15 yourself (section 8).
+
+### Figure 1: the gene-overlap network (static)
+
+```{r net-static, fig.cap="Gene-overlap network of the 26 panel sets. Colour = pathway family. Circle size = number of genes in the set. Line thickness = Jaccard overlap (only pairs with Jaccard >= 0.10 are drawn). Dots with no line share few genes with the rest of the panel."}
+node_tbl <- panel %>%
+  distinct(msigdb_name, .keep_all = TRUE) %>%
+  left_join(effect %>% select(msigdb_name, effect), by = "msigdb_name") %>%
+  left_join(link %>% select(msigdb_name, rho_th17 = rho), by = "msigdb_name")
+
+g <- build_overlap_graph(sets, node_tbl, min_jaccard = 0.10)
+dir.create(here::here("my_study/figures"), showWarnings = FALSE, recursive = TRUE)
+plot_overlap_static(g, file = here::here("my_study/figures/th17_pathway_network.png"))
+plot_overlap_static(g)     # same picture, shown inline
+```
+
+### Figure 2: the same network, interactive
+
+Hover a dot to see its numbers. Drag dots to move them. Click a family in the
+legend to highlight it. The widget below can also be saved as a standalone
+HTML file for your thesis appendix.
+
+```{r net-interactive}
+plot_overlap_interactive(
+  g,
+  file = here::here("my_study/figures/th17_pathway_network.html")
+)
+```
+
+### Reading the network
+
+```{r net-facts}
+ed <- igraph::as_data_frame(g, what = "edges")
+fam_of <- setNames(node_tbl$family, node_tbl$msigdb_name)
+lab_of <- setNames(node_tbl$why, node_tbl$msigdb_name)
+n_edges <- nrow(ed)
+n_cross <- sum(fam_of[ed$from] != fam_of[ed$to])
+deg <- degree(g)
+hub <- names(which.max(deg))
+iso <- lab_of[names(which(deg == 0))]
+tight <- ed %>% filter(jaccard >= 0.3) %>%
+  mutate(a = lab_of[from], b = lab_of[to]) %>% arrange(desc(jaccard))
+```
+
+At threshold 0.10 there are **`r n_edges` lines**, and **`r n_cross` of them join
+two different families**. That is the main message: the signals in your
+introduction share genes with each other.
+
+- **Tight pairs** (Jaccard 0.3 or more): `r paste0(tight$a, " and ", tight$b, collapse = "; ")`.
+  Two databases describing the same biology share most of their genes, so read each
+  pair as one signal.
+- **Hub:** `r lab_of[hub]` has the most lines (`r deg[hub]`). It links the IL-23/IL-1
+  group to other families (NF-κB, MAPK, IL-6, IL-17 and PI3K sets). A hub is a set
+  that shares genes with many others.
+- **Isolated dots** (`r length(iso)`): `r paste(iso, collapse = "; ")`. The Th17 core
+  is among them, so its genes are specific to Th17 identity and do not overlap
+  much with the signalling sets. That is consistent with treating C7 identity
+  sets and signalling sets as different kinds of information.
+- **Node size** is set size, not strength. A large dot is a broad set, which tends
+  to overlap with more things, so a big dot with many lines is not automatically
+  more important.
+- **Lines are not arrows.** A line between IL-6 and NF-κB does not say that one
+  switches on the other.
+
+---
+
+## 7. Your introduction as a diagram
+
+The network above is built from data (gene lists). Your introduction also
+contains a **directed** network: arrows showing which signal does what. This
+diagram is drawn from your text and the literature it cites. **It contains no
+data**, and it is a summary of claims, not a test of them.
+
+Solid arrows are causal steps stated in your paragraph. Dashed arrows are
+associations ("linked to"), which are weaker claims.
+
+```{r argument-map, fig.cap="Your introduction's argument as a diagram. Solid = causal step in the paragraph; dashed = association. Nothing here is measured in this dataset.", fig.width=9, fig.height=6}
+arrows_df <- tribble(
+  ~from,                   ~to,                    ~type,
+  "IL-6",                  "JAK-STAT3",            "solid",
+  "JAK-STAT3",             "Th17 cell",            "solid",
+  "JAK-STAT3",             "Treg (balance)",       "solid",
+  "TGF-beta",              "Th17 cell",            "solid",
+  "IL-1beta",              "Th17 cell",            "solid",
+  "IL-23",                 "Th17 cell",            "solid",
+  "PI3K-AKT-mTOR",         "Th17 cell",            "solid",
+  "PI3K-AKT-mTOR",         "Tumour survival",      "solid",
+  "IL-17A",                "NF-kB",                "solid",
+  "IL-17A",                "MAPK",                 "solid",
+  "NF-kB",                 "CXCL8 / MMPs / VEGF",  "solid",
+  "MAPK",                  "CXCL8 / MMPs / VEGF",  "solid",
+  "Th17 cell",             "IL-17A",               "solid",
+  "CXCL8 / MMPs / VEGF",   "Tumour progression",   "solid",
+  "Th17 cell",             "Tumour progression",   "dashed"
+)
+
+# Hand-placed positions: x = left-to-right stage, y = height on the page
+vert <- tribble(
+  ~name,                  ~x,  ~y,   ~grp,
+  "IL-6",                  0,  5.0,  "Cytokine",
+  "TGF-beta",              0,  4.0,  "Cytokine",
+  "IL-1beta",              0,  3.0,  "Cytokine",
+  "IL-23",                 0,  1.0,  "Cytokine",
+  "PI3K-AKT-mTOR",         0,  0.0,  "Signal",
+  "JAK-STAT3",             1,  4.5,  "Signal",
+  "NF-kB",                 1,  3.4,  "Signal",
+  "MAPK",                  1, -1.0,  "Signal",
+  "Th17 cell",             2,  3.0,  "Th17 / Treg",
+  "Treg (balance)",        2,  5.5,  "Th17 / Treg",
+  "IL-17A",                2, -2.5,  "Cytokine",
+  "CXCL8 / MMPs / VEGF",   3,  2.0,  "Output",
+  "Tumour survival",       4,  0.0,  "Tumour",
+  "Tumour progression",    4,  2.5,  "Tumour"
+)
+vcol_by_group <- c("Cytokine" = "#E64B35", "Signal" = "#F39B7F",
+                   "Th17 / Treg" = "#8491B4", "Output" = "#00A087", "Tumour" = "#4DBBD5")
+
+gm  <- graph_from_data_frame(arrows_df, directed = TRUE, vertices = vert)
+lay <- as.matrix(vert[match(V(gm)$name, vert$name), c("x", "y")])
+vcol <- vcol_by_group[vert$grp[match(V(gm)$name, vert$name)]]
+
+par(mar = c(1, 1, 3, 1))
+plot(gm, layout = lay,
+     vertex.color = vcol, vertex.frame.color = "grey30",
+     vertex.shape = "rectangle", vertex.size = 46, vertex.size2 = 18,
+     vertex.label.cex = 0.62, vertex.label.color = "black",
+     edge.arrow.size = 0.4, edge.width = 1.5,
+     edge.lty = ifelse(arrows_df$type == "dashed", 2, 1),
+     edge.color = "grey30", edge.curved = 0,
+     main = "Your introduction as a network (no data, drawn from the text)")
+legend("bottomright", bty = "n", cex = 0.75,
+       legend = names(vcol_by_group), fill = vcol_by_group, border = NA,
+       title = "Type of node")
+```
+
+The diagram makes three things clear:
+
+- **Most routes to the tumour pass through the Th17 cell**, either directly or
+  through the IL-17A it makes.
+- **Two routes skip Th17 altogether.** PI3K-AKT-mTOR acts on tumour survival
+  directly, and JAK-STAT3 acts on the Treg balance. If you want your thesis to
+  be about Th17 specifically, say so, and say which arrows you are leaving out.
+- **Some links are missing from the text.** For example, the paragraph does not
+  say whether IL-6 acts on Th17 directly or through Treg, or how the routes
+  compare in size. Those are good questions for your discussion section.
+
+---
+
+## 8. How to check my work
+
+Each number here can be checked by hand.
+
+- **One Jaccard value.** Pick two sets from the panel and run:
+
+  ```r
+  a <- sets[["WP_IL17_SIGNALING"]]
+  b <- sets[["BIOCARTA_IL17_PATHWAY"]]
+  length(intersect(a, b)) / length(union(a, b))   # should match jaccard_matrix(sets)
+  ```
+
+- **Line count.** At threshold 0.10, the network should have the number of
+  edges in the threshold table above (about 30). Change `0.10` to `0.05` in the
+  `build_overlap_graph` call and check that the count changes as shown.
+- **Paired patients.** There should be 46 patients with one tumour and one
+  normal sample. The loop prints this number.
+- **The Th17 core effect.** The RORγt set should be the **highest** pathway
+  (positive) in the tumour-minus-normal table. If it is not, the pairing or the
+  sample labels are wrong.
+- **Shibabaw check.** Open the Shibabaw 2023 paper and search for "negatively
+  correlated". If the sentence is absent, the table in section 2 needs an update.
+- **Plot check.** Each dot in the static network should be in its family
+  colour, and the number of lines should match the threshold table.
+
+---
+
+## Choices made
+
+1. **Pathway panel:** 26 named sets from Hallmark, C2 curated pathways and one C7
+   Th17 set, chosen to match the signals in the introduction.
+   *Alternative:* use all 80 "TH17" sets from notebook 06 (C7 identity), which
+   would answer "what is Th17 made of" rather than "what drives Th17".
+
+2. **Overlap measure:** Jaccard index on the full gene lists from MSigDB (not
+   restricted to our data).
+   *Alternative:* the overlap coefficient (shared ÷ size of the smaller set),
+   which connects small sets to large ones more easily.
+
+3. **Line threshold:** Jaccard >= 0.10.
+   *Alternative:* 0.05 (denser, more tangled) or 0.20 (sparser, more isolated dots).
+   Section 6 shows the counts.
+
+4. **Pathway scoring:** ssGSEA, the same method as notebook 06, so results are
+   comparable.
+   *Alternative:* GSVA (used in notebook 06 as the second method). Tested in
+   notebook 08: section 4 holds under GSVA, section 5 does not (KEGG MAPK is
+   ssGSEA-only, and three PI3K/AKT/mTOR sets appear in its place).
+
+5. **Tumour vs normal:** paired Wilcoxon signed-rank test on the 46 patients who
+   have both tissues, with Benjamini-Hochberg FDR across the 26 sets.
+   *Alternative:* unpaired test on all samples, as in notebook 06 (which uses
+   more samples but ignores the pairing).
+
+6. **Th17 score for the link:** the RORγt-dependent C7 set (exemplar from
+   notebook 06).
+   *Alternative:* `WP_TH17_CELL_DIFFERENTIATION_PATHWAY`, or the mean of the
+   39 UP "TH17" sets.
+
+7. **Correlation:** Spearman rank correlation across the 49 tumours, with an
+   approximate 95% range from the Fisher z-transform.
+   *Alternative:* Pearson, which assumes a straight-line relationship and is
+   more sensitive to outliers.
+
+8. **Diagram in section 7:** drawn from the introduction text, with no data.
+   *Alternative:* a data-driven network built by correlating pathway scores
+   across samples (a "co-activation" network). With these data, that gives a
+   very dense network (median rho = 0.53), so the gene-overlap view is easier to
+   read.
